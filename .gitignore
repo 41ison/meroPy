@@ -1,0 +1,28 @@
+# Ignore all directories in the repository
+__pycache__/
+manuscript/
+merops_documentation_files/
+output/
+ref/
+
+# Files to ignore
+.DS_Store
+.Rhistory
+hela_for_meropy.tsv
+merops_documentation.html
+merops_documentation.md
+merops_substrate_search.txt
+meropy_streamlit.py
+README.html
+bootstrap-icons.css
+bootstrap-icons.woff
+bootstrap.min.js
+clipboard.min.js
+anchor.min.js
+popper.min.js
+quarto.js
+tippy.css
+tippy.umd.min.js
+tabsets.js
+bootstrap-81267100e462c21b3d6c0d5bf76a3417.min.css
+quarto-syntax-highlighting-e1a5c8363afafaef2c763b6775fbf3ca.css
