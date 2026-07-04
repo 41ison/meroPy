@@ -1,13 +1,13 @@
 # meroPy - MEROPS proteomics analysis tool
 
-meroPy is a proteomics tool written in Python for extracting protease specificities from the MEROPS database and combining them with proteomics cleavage inputs to generate comprehensive Sankey networks, catalytic-specific analyses, and chord diagrams. The basic idea is to provide you with intuitive visualizations related to protease activity and specificity.
+meroPy is a proteomics tool written in Python for extracting protease specificities from the MEROPS database and combining them with proteomics cleavage inputs to generate comprehensive Sankey networks, catalytic-specific analyses, and chord diagrams. The purpose is to provide you with intuitive visualizations related to protease activity and specificity.
 
 ## Prerequisites
 
 It is highly recommended to create a virtual environment before installing the dependencies. You can do so by using the following commands in your python console:
 
 ```python
-conda create --name meroPy python=3.8
+conda create --name meroPy python=3.12.4
 conda activate meroPy
 ```
 
@@ -21,12 +21,27 @@ pip install kaleido matplotlib seaborn numpy
 
 ## Input format
 
-Your input file (`tsv` or `csv` format) should contain the following columns:
-- `sample_group` (mandatory): An identifier indicating the experimental condition or sample type.
-- `protein_id` (mandatory): The IDs of the proteins.
-- `peptide_sequence` (mandatory): The identified peptide sequence.
-- `protein_sequence` (mandatory): The full protein sequence.
-- `substrate_name` (optional): Name of the underlying substrate.
+Your input file (`tsv`, `csv`, `txt` or `xlsx` format) should contain the following columns:
+
+| Column Name | Type | Description | Example |
+|--------------------|----------------|--------------------|----------------|
+| `sample_group` | String | Sample or experimental condition identifier | "Control", "Treatment", "Diseased" |
+| `protein_id` | String | Protein identifier (e.g., UniProt ID) | "P12345", "KRAS_HUMAN" |
+| `peptide_sequence` | String | Amino acid sequence of the identified peptide | "LPQGRVSEALK" |
+| `protein_sequence` | String | Full amino acid sequence of the parent protein | "MKVLPQGRVSEALKYSTALVQP..." |
+
+### Optional columns
+
+| Column Name | Type | Description | Default Behavior |
+|-----------------|----------------|-----------------|-----------------------|
+| `substrate_name` | String | Human-readable protein/substrate name | Uses `protein_id` if not provided |
+
+### Data requirements
+
+-   **Peptide sequences** must be exact substrings of their corresponding protein sequences
+-   **Amino acid codes** must be standard 1-letter codes
+-   **No missing values** in required columns
+-   **Case insensitive**: Sequences are automatically converted to uppercase, so you don't need to care about the case of the input sequences
 
 ## Usage
 
@@ -39,6 +54,12 @@ To run an analysis using the default `merops_output` directory:
 ```bash
 python meroPy.py -i my_input_file.tsv
 ```
+
+**What Happens**: 1. Creates `merops_output/` folder 2. Loads MEROPS data (downloads if needed) 3. Processes input file 4. Saves all output files 5. Prints summary to console
+
+**First Run** (downloads MEROPS): - Downloads \~2-5 MB data file - Takes 10-30 seconds depending on connection - Creates `merops_cleavages.txt` for future use
+
+**Subsequent Runs** (uses local MEROPS): - Loads from `merops_cleavages.txt` - Much faster (1-2 seconds to load)
 
 ### Specifying exactly where to output
 
@@ -66,3 +87,56 @@ Running meroPy generates several figures and tables within the defined output fo
    - 2-level simplified: Connects Sample -> Catalytic Type. (`catalytic_type_sankey_diagram.html`)
 - **Chord diagrams**: Interconnections per sample group without overwhelming substrate labels (for legibility).
 - **Summary statistics folder**: Holds visualizations and their corresponding raw tab-separated tsv data tables for distribution and activity verification. The purpose of tsv files is to allow you to audit the results or to reconstruct the plots in other software.
+
+------------------------------------------------------------------------
+
+### Limitations and considerations
+
+1.  **Peptide must exist in protein**:
+    -   Algorithm requires exact match
+    -   Modifications (phosphorylation, oxidation, acetylation, etc.) must be removed
+    -   Mismatches will result in no cleavage site found
+2.  **Multiple occurrences**:
+    -   Currently uses first occurrence only
+    -   Repeated sequences may have multiple cleavage sites
+    -   Consider filtering duplicate peptides if needed
+3.  **Prediction confidence**:
+    -   Based on motif matching only
+    -   Does not consider protease expression levels
+    -   Should be validated experimentally
+    -   Not all proteases have extensive cleavage data
+    -   Some families may have limited specificity information
+    -   Novel proteases won't be in database
+4.  **Padding with 'X'**:
+    -   Terminal peptides have incomplete motifs
+    -   May reduce prediction accuracy
+    -   Excluded from frequency calculations
+5.  **Data quality**:
+    -   Examine frequency distributions (should be reasonable)
+    -   Check consensus motifs (should match known biology)
+    -   Validate top predictions against literature
+
+------------------------------------------------------------------------
+
+### Error handling
+
+**Peptide Not Found in Protein**: - Silently skips (no cleavage site recorded) - Check console output for number processed - Verify sequences match exactly
+
+**MEROPS Download Failure**:
+
+```         
+Warning: Could not load MEROPS data. Using built-in knowledge...
+```
+
+-   Falls back to curated data
+-   Analysis continues with reduced accuracy
+-   Consider manual download and placement
+
+------------------------------------------------------------------------
+
+## References
+
+### MEROPS database
+
+-   Website: https://www.ebi.ac.uk/merops/
+-   Citation: Rawlings ND, et al. (2018) The MEROPS database of proteolytic enzymes. Nucleic Acids Research.
