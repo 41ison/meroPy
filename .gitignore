@@ -6,6 +6,7 @@ output/
 ref/
 
 # Files to ignore
+meroPy_pseudocode.md
 .DS_Store
 .Rhistory
 hela_for_meropy.tsv
@@ -14,6 +15,7 @@ merops_documentation.md
 merops_substrate_search.txt
 meropy_streamlit.py
 README.html
+readme.pdf
 bootstrap-icons.css
 bootstrap-icons.woff
 bootstrap.min.js
