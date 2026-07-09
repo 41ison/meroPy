@@ -40,6 +40,8 @@ class MeropsAnalyzer:
         self.family_data = {}
         self.substrate_cleavages = None
         self.use_local_data = use_local_data
+        # Which termini to analyze: "N", "C", or "both"
+        self.termini = "both"
 
         self.aa_3to1 = {
             "ALA": "A",
@@ -757,25 +759,47 @@ class MeropsAnalyzer:
                 n_term_pos = cleavage_sites[0][0]
                 c_term_pos = cleavage_sites[0][1]
 
-                n_term_motif = self.extract_cleavage_motif(
-                    protein_seq, n_term_pos, n_term=True
-                )
-                c_term_motif = self.extract_cleavage_motif(
-                    protein_seq, c_term_pos, n_term=False
-                )
-
-                cleavage_record = {
+                base_record = {
                     "sample_group": row["sample_group"],
                     "protein_id": row["protein_id"],
                     "peptide_sequence": peptide_seq,
                     "n_term_cleavage_pos": n_term_pos,
                     "c_term_cleavage_pos": c_term_pos,
-                    **n_term_motif,
-                    **c_term_motif,
                     "substrate_name": row.get("substrate_name", row["protein_id"]),
                 }
 
-                all_cleavage_data.append(cleavage_record)
+                # Each peptide terminus is a distinct cleavage event whose full
+                # P4-P4' motif straddles a single scissile bond:
+                #   N-terminal cut: P4-P1 = upstream protein residues,
+                #                   P1'-P4' = first residues of the peptide
+                #   C-terminal cut: P4-P1 = last residues of the peptide,
+                #                   P1'-P4' = downstream protein residues
+                # "both" analyzes each terminus as an independent cleavage record.
+                if self.termini in ("N", "both"):
+                    n_cut_motif = {
+                        **self.extract_cleavage_motif(
+                            protein_seq, n_term_pos, n_term=True
+                        ),
+                        **self.extract_cleavage_motif(
+                            protein_seq, n_term_pos, n_term=False
+                        ),
+                    }
+                    all_cleavage_data.append(
+                        {**base_record, "terminus": "N", **n_cut_motif}
+                    )
+
+                if self.termini in ("C", "both"):
+                    c_cut_motif = {
+                        **self.extract_cleavage_motif(
+                            protein_seq, c_term_pos, n_term=True
+                        ),
+                        **self.extract_cleavage_motif(
+                            protein_seq, c_term_pos, n_term=False
+                        ),
+                    }
+                    all_cleavage_data.append(
+                        {**base_record, "terminus": "C", **c_cut_motif}
+                    )
 
             if (idx + 1) % 100 == 0:
                 print(f"  Processed {idx + 1}/{len(df)} peptides...")
@@ -2124,19 +2148,42 @@ def get_user_parameters():
         except ValueError:
             print("Invalid input. Please enter a number.")
 
+    termini_options = {"1": "both", "2": "N", "3": "C"}
+    termini_labels = {
+        "both": "Both N- and C-terminal",
+        "N": "N-terminal only",
+        "C": "C-terminal only",
+    }
+    while True:
+        choice = input(
+            "\nWhich termini to analyze?\n"
+            "  1) Both N- and C-terminal (default)\n"
+            "  2) N-terminal only\n"
+            "  3) C-terminal only\n"
+            "Selection [default: 1]: "
+        ).strip()
+        if choice == "":
+            termini = "both"
+            break
+        if choice in termini_options:
+            termini = termini_options[choice]
+            break
+        print("Please enter 1, 2, or 3.")
+
     print(f"\n✓ Using parameters:")
     print(f"  - Top families per type: {top_families}")
     print(f"  - Top substrates: {top_substrates}")
+    print(f"  - Termini analyzed: {termini_labels[termini]}")
     print("=" * 60 + "\n")
 
-    return top_families, top_substrates
+    return top_families, top_substrates, termini
 
 
 def run_analysis(input_file, output_dir_name="merops_output"):
     """
     Complete MEROPS analysis workflow with hierarchical visualization and user parameters
     """
-    top_families, top_substrates = get_user_parameters()
+    top_families, top_substrates, termini = get_user_parameters()
 
     output_dir = PathlibPath(output_dir_name)
     output_dir.mkdir(exist_ok=True)
@@ -2151,6 +2198,7 @@ def run_analysis(input_file, output_dir_name="merops_output"):
 
     print("Initializing MEROPS analyzer...")
     analyzer = MeropsAnalyzer()
+    analyzer.termini = termini
     print("✓ MEROPS data loaded")
 
     print(f"\nLoading data from {input_file}...")

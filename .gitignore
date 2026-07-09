@@ -3,12 +3,15 @@ __pycache__/
 manuscript/
 merops_documentation_files/
 output/
+output_PXD027997/
+output_PXD009201/
 ref/
 
 # Files to ignore
 meroPy_pseudocode.md
 .DS_Store
 .Rhistory
+merops_data.pkl
 hela_for_meropy.tsv
 merops_documentation.html
 merops_documentation.md
