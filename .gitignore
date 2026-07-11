@@ -5,7 +5,9 @@ merops_documentation_files/
 output/
 output_PXD027997/
 output_PXD009201/
+output_PXD001217/
 ref/
+summary_statistics/
 
 # Files to ignore
 meroPy_pseudocode.md
