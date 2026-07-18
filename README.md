@@ -1,4 +1,7 @@
 # meroPy - MEROPS proteomics analysis tool
+<p align="left">
+<img src="https://github.com/41ison/meroPy/blob/main/assets/icon/icon_master.png", width="100">
+</p>
 
 meroPy is a proteomics tool written in Python for extracting protease specificities from the MEROPS database and combining them with proteomics cleavage inputs to generate comprehensive Sankey networks, catalytic-specific analyses, and chord diagrams. The purpose is to provide you with intuitive visualizations related to protease activity and specificity.
 
