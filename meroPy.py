@@ -1,10 +1,10 @@
 """
-MeroPy Proteomics Analysis Tool
+meroPy proteomics analysis tool
 Extracts protease specificity data from MEROPS and combines with proteomics data
 to generate Sankey diagrams showing sample -> protease family -> substrate relationships
 
 Author: Alison FA Chaves
-Version: MEROPS Release 1.0.0
+Version: meroPy release 1.0.0
 Date: 2026
 """
 
@@ -15,11 +15,20 @@ from bs4 import BeautifulSoup
 import re
 from typing import Dict, List, Tuple
 import os
+import sys
 import pickle
 import time
+import contextlib
 from collections import defaultdict
 import io
 import numpy as np
+
+# Force a non-interactive backend before pyplot is imported so the pipeline
+# never tries to open a window (required for the frozen GUI/PyInstaller build).
+import matplotlib
+
+matplotlib.use("Agg")
+
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.path import Path
@@ -32,6 +41,69 @@ from matplotlib.collections import PatchCollection
 from pathlib import Path as PathlibPath
 
 
+def resource_path(relative_path):
+    """
+    Resolve a path to a bundled, read-only resource.
+
+    Works both when running from source (resolved relative to this file's
+    directory) and when frozen by PyInstaller (resolved relative to the
+    temporary extraction directory, ``sys._MEIPASS``).
+    """
+    if getattr(sys, "frozen", False):
+        base_path = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    else:
+        base_path = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(base_path, relative_path)
+
+
+def get_app_data_dir():
+    """
+    Return a writable, per-user directory for caches generated at runtime
+    (e.g. the parsed MEROPS pickle). Never write into the (potentially
+    read-only) bundle directory.
+    """
+    if sys.platform == "darwin":
+        base = PathlibPath.home() / "Library" / "Application Support" / "meroPy"
+    elif sys.platform.startswith("win"):
+        base = (
+            PathlibPath(
+                os.environ.get("LOCALAPPDATA", PathlibPath.home() / "AppData" / "Local")
+            )
+            / "meroPy"
+        )
+    else:
+        base = (
+            PathlibPath(os.environ.get("XDG_CACHE_HOME", PathlibPath.home() / ".cache"))
+            / "meroPy"
+        )
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+class _LogStream:
+    """
+    File-like object that forwards text written to it (e.g. via ``print``)
+    to a log callback, one line at a time. Used to route the pipeline's
+    stdout-based progress reporting into a GUI log widget without touching
+    every individual ``print`` call.
+    """
+
+    def __init__(self, log_func):
+        self._log_func = log_func
+        self._buffer = ""
+
+    def write(self, text):
+        self._buffer += text
+        while "\n" in self._buffer:
+            line, self._buffer = self._buffer.split("\n", 1)
+            self._log_func(line)
+
+    def flush(self):
+        if self._buffer:
+            self._log_func(self._buffer)
+            self._buffer = ""
+
+
 class MeropsAnalyzer:
     def __init__(self, use_local_data=True):
         self.base_url = "https://www.ebi.ac.uk/merops"
@@ -40,7 +112,6 @@ class MeropsAnalyzer:
         self.family_data = {}
         self.substrate_cleavages = None
         self.use_local_data = use_local_data
-        # Which termini to analyze: "N", "C", or "both"
         self.termini = "both"
 
         self.aa_3to1 = {
@@ -118,10 +189,9 @@ class MeropsAnalyzer:
             if base_aa.upper() in self.aa_3to1:
                 return self.aa_3to1[base_aa.upper()]
 
-        # Special cases from MEROPS
         special_cases = {
             "TyI": "Y",  # Iodinated tyrosine -> Tyr
-            "Ac": None,  # Acetyl group (not an amino acid)
+            "Ac": None,  # Acetyl group
             "ac": None,
             "Nle": "L",  # Norleucine -> Leu
             "Orn": "K",  # Ornithine -> Lys
@@ -176,12 +246,12 @@ class MeropsAnalyzer:
         Only A, C, S, M, T have distinct colors - all others are gray
         """
         return {
-            "Aspartic (A)": "#27AE60",  # Green
-            "Cysteine (C)": "#9B59B6",  # Purple
-            "Serine (S)": "#E74C3C",  # Red
-            "Metallo (M)": "#3498DB",  # Blue
-            "Threonine (T)": "#E91E63",  # Pink
-            "Unknown": "#95A5A6",  # Gray - for G, N, P, U, etc.
+            "Aspartic (A)": "#27AE60",
+            "Cysteine (C)": "#9B59B6",
+            "Serine (S)": "#E74C3C",
+            "Metallo (M)": "#3498DB",
+            "Threonine (T)": "#E91E63",
+            "Unknown": "#95A5A6",
         }
 
     def add_catalytic_type_annotation(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -398,8 +468,15 @@ class MeropsAnalyzer:
             "merops_cleavages.txt",
         ]
 
-        cache_file = "merops_data.pkl"
-        if os.path.exists(cache_file):
+        # Prefer a fresh cache written previously to the writable app-data
+        # directory; fall back to the read-only cache bundled with the app.
+        app_cache_file = str(get_app_data_dir() / "merops_data.pkl")
+        bundled_cache_file = resource_path("merops_data.pkl")
+
+        for cache_file in (app_cache_file, bundled_cache_file):
+            if not os.path.exists(cache_file):
+                continue
+
             cache_mtime = os.path.getmtime(cache_file)
             source_newer = False
             for source in local_files:
@@ -437,8 +514,8 @@ class MeropsAnalyzer:
                             f"✓ Loaded specificity data for {len(self.specificity_data)} protease families"
                         )
                         try:
-                            print(f"Saving parsed data to cache ({cache_file})...")
-                            with open(cache_file, "wb") as f:
+                            print(f"Saving parsed data to cache ({app_cache_file})...")
+                            with open(app_cache_file, "wb") as f:
                                 pickle.dump(self.specificity_data, f)
                         except Exception as e:
                             print(f"⚠ Could not save cache: {e}")
@@ -674,9 +751,9 @@ class MeropsAnalyzer:
 
         # Logarithmic weighting
         # We want ~1000 observations to be "full confidence" to filter out specific small studies
-        # N=10   -> 1/3 = 0.33
-        # N=100  -> 2/3 = 0.66
-        # N=1000 -> 3/3 = 1.0
+        # N = 10 -> 1/3 = 0.33
+        # N = 100 -> 2/3 = 0.66
+        # N = 1000 -> 3/3 = 1.0
         import math
 
         weight = min(1.0, math.log10(n_obs + 1) / 3.0)
@@ -693,7 +770,7 @@ class MeropsAnalyzer:
         for family, specificity in self.specificity_data.items():
             weight = self.calculate_family_weight(family)
 
-            if weight < 0.1:  # Skip families with extremely low data (e.g. N=0)
+            if weight < 0.1:  # Skip families with extremely low data
                 continue
 
             position_scores = []
@@ -1052,9 +1129,9 @@ class MeropsAnalyzer:
 
         for sub in substrates:
             if sub == "Other Substrates":
-                node_colors.append("#D5D8DC")  # Light gray
+                node_colors.append("#D5D8DC")
             else:
-                node_colors.append("#F5B7B1")  # Light salmon
+                node_colors.append("#F5B7B1")
 
         sources = []
         targets = []
@@ -1301,8 +1378,8 @@ class MeropsAnalyzer:
             fig.write_image(
                 f"{output_prefix}_diagram.png", width=1400, height=800, scale=3
             )
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠ Could not save PNG: {e}")
 
         print(f"✓ Simple catalytic Sankey saved")
         return fig
@@ -2179,12 +2256,40 @@ def get_user_parameters():
     return top_families, top_substrates, termini
 
 
-def run_analysis(input_file, output_dir_name="merops_output"):
+def run_analysis(
+    input_file,
+    output_dir_name="merops_output",
+    top_families=3,
+    top_substrates=10,
+    termini="both",
+    log=print,
+):
     """
-    Complete MEROPS analysis workflow with hierarchical visualization and user parameters
-    """
-    top_families, top_substrates, termini = get_user_parameters()
+    Complete MEROPS analysis workflow with hierarchical visualization.
 
+    Parameters are passed in directly (no blocking ``input()`` prompts), so
+    this function can be called from the CLI, the GUI, or any other caller.
+    Progress is reported via ``print()`` throughout the pipeline; pass a
+    ``log`` callback (e.g. a GUI log-widget appender) to redirect that
+    output instead of printing to stdout.
+    """
+    if log is print:
+        # Default case (CLI): no redirection needed, avoids the overhead
+        # (and, since `print` itself writes to `sys.stdout`, the infinite
+        # recursion) of routing stdout through a stream that calls `print`.
+        return _run_analysis_impl(
+            input_file, output_dir_name, top_families, top_substrates, termini
+        )
+
+    with contextlib.redirect_stdout(_LogStream(log)):
+        return _run_analysis_impl(
+            input_file, output_dir_name, top_families, top_substrates, termini
+        )
+
+
+def _run_analysis_impl(
+    input_file, output_dir_name, top_families, top_substrates, termini
+):
     output_dir = PathlibPath(output_dir_name)
     output_dir.mkdir(exist_ok=True)
 
@@ -2395,7 +2500,6 @@ def run_analysis(input_file, output_dir_name="merops_output"):
 
 if __name__ == "__main__":
     import argparse
-    import sys
 
     parser = argparse.ArgumentParser(
         description="MeroPy - MEROPS Proteomics Analysis Tool v2.2\nFiltered Catalytic Type Analysis with Data Export",
@@ -2447,8 +2551,16 @@ Example:
         print(f"❌ Error: File not found: {args.input_file}")
         sys.exit(1)
 
+    top_families, top_substrates, termini = get_user_parameters()
+
     try:
-        run_analysis(args.input_file, args.output_dir)
+        run_analysis(
+            args.input_file,
+            args.output_dir,
+            top_families=top_families,
+            top_substrates=top_substrates,
+            termini=termini,
+        )
     except Exception as e:
         print(f"\n❌ Error during analysis: {e}")
         import traceback

@@ -1,5 +1,7 @@
 # Ignore all directories in the repository
 __pycache__/
+build/
+dist/
 manuscript/
 merops_documentation_files/
 output/
@@ -8,6 +10,7 @@ output_PXD009201/
 output_PXD001217/
 ref/
 summary_statistics/
+output_testGUI/
 
 # Files to ignore
 meroPy_pseudocode.md
