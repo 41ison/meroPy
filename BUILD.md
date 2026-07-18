@@ -8,7 +8,7 @@ is bundled so the app runs fully offline.
 ## The GUI for meroPy
 
 <p align="center">
-<img src="/Users/chaves/Documents/GitHub/meroPy/figures/Screenshot_meropyGUI.png", width="700">
+<img src="https://github.com/41ison/meroPy/blob/main/figures/Screenshot_meropyGUI.png", width="700">
 </p>
 
 ---
