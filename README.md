@@ -3,7 +3,7 @@
 <img src="https://github.com/41ison/meroPy/blob/main/assets/icon/icon_master.png", width="100">
 </p>
 
-meroPy is a proteomics tool written in Python for extracting protease specificities from the MEROPS database and combining them with proteomics cleavage inputs to generate comprehensive Sankey networks, catalytic-specific analyses, and chord diagrams. The purpose is to provide you with intuitive visualizations related to protease activity and specificity.
+meroPy is a proteomics tool written in Python for extracting protease specificities from the MEROPS database and combining them with proteomics cleavage inputs to generate comprehensive Sankey networks, catalytic-specific analyses, and chord diagrams. The purpose is to provide you with intuitive visualizations related to protease activity and specificity. Every single result can be audited. If you want to run meroPy using a Graphical User Interface (GUI), check the [BUILD.md](https://github.com/41ison/meroPy/blob/main/BUILD.md) documentation.
 
 ## Prerequisites
 
@@ -50,15 +50,13 @@ Your input file (`tsv`, `csv`, `txt` or `xlsx` format) should contain the follow
 
 meroPy provides an intuitive CLI using Python's `argparse`. Execution parameters allow you to define input files and override the standard output directory.
 
-### Basic execution
+### How to use
 
 To run an analysis using the default `merops_output` directory:
 
 ```bash
 python meroPy.py -i my_input_file.tsv
 ```
-
-**What Happens**: 1. Creates `merops_output/` folder 2. Loads MEROPS data (downloads if needed) 3. Processes input file 4. Saves all output files 5. Prints summary to console
 
 **First Run** (downloads MEROPS): - Downloads \~2-5 MB data file - Takes 10-30 seconds depending on connection - Creates `merops_cleavages.txt` for future use
 
@@ -72,7 +70,7 @@ If you'd like to group separate runs, specify your desired target directory usin
 python meroPy.py -i conditions_experiment_xyz.tsv -o output_experiment_xyz
 ```
 
-### Displaying help
+### Help for arguments
 
 You can view complete command-line documentation using the `--help` argument:
 
