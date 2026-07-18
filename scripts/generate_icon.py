@@ -95,7 +95,7 @@ def make_master():
     gap = int(SIZE * 0.10)
     spacing = int(SIZE * 0.24)
 
-    label_font_size = int(SIZE * 0.075)
+    label_font_size = int(SIZE * 0.1)
     font = _find_font(label_font_size)
     label_gap = int(SIZE * 0.04)
 
