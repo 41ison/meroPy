@@ -1,5 +1,4 @@
 ![GitHub License](https://img.shields.io/github/license/41ison/meroPy)
-![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/41ison/meroPy/total)
 ![GitHub Release](https://img.shields.io/github/v/release/41ison/meroPy)
 
 # meroPy - MEROPS proteomics analysis tool
