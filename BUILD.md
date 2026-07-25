@@ -15,17 +15,33 @@ is bundled so the app runs fully offline.
 
 ## Prerequisites
 
-Here are the steps to build and use the meroPy app after downloading/cloning the repo:
+Steps to build and use the meroPy app after downloading/cloning the repo:
 
-1. Open your Conda terminal and create a dedicated environment for meroPy as follows:
+1. Open your terminal and create a dedicated environment for meroPy as follows:
 ```bash
+# If you use Conda terminal
 conda create --name meropy python=3.11
+
+# If you don't use Conda
+python -m venv meropy python=3.11
 ```
 
 2. Activate the meropy environment:
 ```bash
+# If you use Conda terminal
 conda activate meroPy
+
+# If you don't use Conda (macOS / Linux)
+source meropy/bin/activate
+
+# If you don't use Conda (Windows - Command Prompt)
+meropy\Scripts\activate
+
+# If you don't use Conda (Windows - PowerShell)
+.\meropy\Scripts\Activate.ps1 
 ```
+
+Once activated, you will see (meropy) appear at the beginning of your terminal prompt.
 
 3. Enter your working directory:
 ```bash
@@ -41,29 +57,6 @@ pip install -r requirements.txt
 ```bash
 pyinstaller meropy.spec --noconfirm
 ```
-
-## If you don't have Conda installed, you still can build meroPy GUI as follows:
-
-1. Open your terminal and create a dedicated environment for meroPy as follows:
- ```bash
- python -m venv meropy python=3.11
- ```
-
-2. Activate the meropy environment:
-```bash
-# macOS / Linux
-source meropy/bin/activate
-
-# Windows (Command Prompt)
-meropy\Scripts\activate
-
-# Windows (PowerShell)
-.\meropy\Scripts\Activate.ps1 
-```
-
-Once activated, you will see (meropy) appear at the beginning of your terminal prompt.
-
-- From this point, you can follow the same steps from 3-5 from previous 
 
 The executable appears under `dist/` folder:
 
@@ -85,9 +78,7 @@ input file and output directory, users can adjust:
 | Termini to analyze | Both | Restrict the analysis to N-terminal, C-terminal, or both termini. |
 | Full-confidence observation count | 1000 | Observation count mapping to full confidence (weight = 1.0). A **Reset** button restores the recommended default. |
 
-A single **Help** button in the controls row (next to *Open output folder*)
-opens one dialog documenting all of these parameters, so end users get the
-guidance without needing the README.
+A quick **Help** button in available in the panel
 
 ## `--onefile` vs `--onedir`
 
@@ -127,53 +118,6 @@ faster launch time, at the cost of a less "single-file" distribution.
 See `.github/workflows/build.yml` for a GitHub Actions matrix
 (`macos-latest`, `windows-latest`, `ubuntu-latest`) that builds and uploads
 all three artifacts automatically.
-
-## Verifying a build (smoke test)
-
-After building, sanity-check the frozen binary **from a machine/directory
-without Python installed**, or at least a different working directory:
-
-1. Launch the executable; confirm the GUI window opens.
-2. Pick a small input file (e.g. `data/PXD001217.tsv`), leave defaults, click
-   **Run analysis**.
-3. Confirm:
-   - The MEROPS `.pkl` loads from the bundle (no network request — check by
-     disabling networking).
-   - Log output streams into the log pane.
-   - The output directory contains the Sankey HTML/PNGs, chord diagrams,
-     summary-statistics plots, and CSV/TSV files.
-   - If Kaleido's Chromium helper is missing/broken, the app should log a
-     warning and still write the HTML Sankey (PNG export degrades
-     gracefully rather than crashing the run).
-4. Click **Open output folder** and confirm it opens the correct directory.
-
-## App icon
-
-`assets/icon/` contains the generated app icon (a peptide chain with a gap
-at the scissile bond, colored with meroPy's own catalytic-type palette):
-
-- `icon.icns` — embedded in the macOS build
-- `icon.ico` — embedded in the Windows build
-- `icon_*.png` — bundled alongside the app and used by `meropy_gui.py` at
-  runtime to set the window/taskbar icon (via `iconbitmap`/`iconphoto`)
-
-`meropy.spec` picks the right file automatically based on `sys.platform`
-and bundles the whole `assets/icon/` folder as data. Linux doesn't support
-an embedded executable icon via PyInstaller; if you package a `.desktop`
-file for Linux, point its `Icon=` at one of the bundled PNGs (e.g.
-`icon_256.png`).
-
-To regenerate or tweak the icon design, edit and re-run:
-
-```bash
-python scripts/generate_icon.py
-```
-
-This rewrites everything in `assets/icon/` (master PNG, per-size PNGs,
-`.ico`, `.icns`) from the vector-style drawing code in the script — no
-external image editor needed. On macOS, `.icns` is built with `iconutil`
-if available (native format); otherwise Pillow's ICNS writer is used as a
-fallback.
 
 ## Noise you can ignore during the build
 
