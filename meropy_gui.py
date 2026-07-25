@@ -8,6 +8,7 @@ meroPy.py) is the PyInstaller entry point for the packaged app.
 Author: Alison FA Chaves
 """
 
+import datetime
 import os
 import queue
 import subprocess
@@ -22,14 +23,52 @@ import meroPy
 APP_TITLE = "meroPy"
 DEFAULT_OUTPUT_DIR = "merops_output"
 
+TOP_FAMILIES_INFO = (
+    "Controls how many protease families are shown individually for "
+    "each catalytic type (Aspartic, Cysteine, Serine, Metallo, "
+    "Threonine) in the hierarchical Sankey diagram.\n\n"
+    "Families are ranked by frequency within each catalytic type; "
+    "only the top N are shown individually, and the remaining "
+    'families are grouped into a "[Catalytic Type] - Other" '
+    "category.\n\n"
+    "Default: 4"
+)
+
+TOP_SUBSTRATES_INFO = (
+    "Controls the maximum number of individual substrates shown in "
+    "visualizations (Sankey diagrams, chord diagrams, and summary "
+    "plots).\n\n"
+    "Substrates are ranked by cleavage count; only the top N are "
+    "shown with individual labels, so the diagrams stay readable. "
+    'All remaining substrates are aggregated into an "Other '
+    'substrates" category.\n\n'
+    "Default: 25"
+)
+
+FULL_CONFIDENCE_INFO = (
+    "Calculate a weight based on the number of known substrates "
+    "(observations). Penalizes families with very few observations "
+    "to prevent overfitting to sparse data.\n\n"
+    "Weight = min(1.0, log10(N + 1) / log10(full_confidence_n + 1))\n\n"
+    '"full_confidence_n" is the observation count that maps to full '
+    "confidence (weight = 1.0). It is user-controllable; 1000 is the "
+    "recommended default and filters out small, study-specific "
+    "families. Lowering it (e.g. 100) trusts sparse families sooner "
+    "at the cost of a higher overfitting risk.\n\n"
+    "With the recommended default of 1000:\n"
+    "- N = 10 -> 1/3 = 0.33\n"
+    "- N = 100 -> 2/3 = 0.66\n"
+    "- N = 1000 -> 3/3 = 1.0"
+)
+
 
 class MeropyGUI(tk.Tk):
     def __init__(self):
         super().__init__()
 
         self.title(APP_TITLE)
-        self.geometry("760x640")
-        self.minsize(640, 520)
+        self.geometry("760x720")
+        self.minsize(640, 600)
 
         self.log_queue = queue.Queue()
         self.worker_thread = None
@@ -41,7 +80,7 @@ class MeropyGUI(tk.Tk):
 
     def _set_app_icon(self):
         """
-        Set the window/taskbar icon. Purely cosmetic — any failure here
+        Set the window/taskbar icon. Any failure here
         (missing asset, platform quirk) is swallowed so it never blocks
         the app from starting.
         """
@@ -58,16 +97,12 @@ class MeropyGUI(tk.Tk):
                 os.path.join("assets", "icon", "icon_256.png")
             )
             if os.path.exists(png_path):
-                # Keep a reference alive on the instance — Tk drops the
-                # image if it gets garbage collected.
                 self._icon_image = tk.PhotoImage(file=png_path)
                 self.iconphoto(True, self._icon_image)
         except Exception:
             pass
 
-    # ------------------------------------------------------------------
-    # Layout
-    # ------------------------------------------------------------------
+    # ========================= Layout =========================
     def _build_widgets(self):
         pad = {"padx": 8, "pady": 6}
 
@@ -75,7 +110,6 @@ class MeropyGUI(tk.Tk):
         form.pack(fill="x", **pad)
         form.columnconfigure(1, weight=1)
 
-        # Input file
         ttk.Label(form, text="Input file:").grid(row=0, column=0, sticky="w")
         self.input_var = tk.StringVar()
         ttk.Entry(form, textvariable=self.input_var, state="readonly").grid(
@@ -85,7 +119,6 @@ class MeropyGUI(tk.Tk):
             row=0, column=2
         )
 
-        # Output directory
         ttk.Label(form, text="Output directory:").grid(row=1, column=0, sticky="w")
         self.output_var = tk.StringVar(value=DEFAULT_OUTPUT_DIR)
         ttk.Entry(form, textvariable=self.output_var).grid(
@@ -95,25 +128,26 @@ class MeropyGUI(tk.Tk):
             row=1, column=2
         )
 
-        # Top N families
         ttk.Label(form, text="Top N families per catalytic type:").grid(
             row=2, column=0, sticky="w"
         )
-        self.top_families_var = tk.IntVar(value=3)
+        tf_frame = ttk.Frame(form)
+        tf_frame.grid(row=2, column=1, sticky="w")
+        self.top_families_var = tk.IntVar(value=4)
         ttk.Spinbox(
-            form, from_=1, to=999, textvariable=self.top_families_var, width=8
-        ).grid(row=2, column=1, sticky="w")
+            tf_frame, from_=1, to=999, textvariable=self.top_families_var, width=8
+        ).pack(side="left")
 
-        # Top N substrates
         ttk.Label(form, text="Top N substrates to display:").grid(
             row=3, column=0, sticky="w"
         )
-        self.top_substrates_var = tk.IntVar(value=10)
+        ts_frame = ttk.Frame(form)
+        ts_frame.grid(row=3, column=1, sticky="w")
+        self.top_substrates_var = tk.IntVar(value=25)
         ttk.Spinbox(
-            form, from_=1, to=999, textvariable=self.top_substrates_var, width=8
-        ).grid(row=3, column=1, sticky="w")
+            ts_frame, from_=1, to=999, textvariable=self.top_substrates_var, width=8
+        ).pack(side="left")
 
-        # Termini
         ttk.Label(form, text="Termini to analyze:").grid(row=4, column=0, sticky="w")
         termini_frame = ttk.Frame(form)
         termini_frame.grid(row=4, column=1, sticky="w")
@@ -128,7 +162,40 @@ class MeropyGUI(tk.Tk):
             termini_frame, text="C-terminal", variable=self.termini_var, value="C"
         ).pack(side="left")
 
-        # Run controls
+        ttk.Label(form, text="Full-confidence observation count:").grid(
+            row=5, column=0, sticky="w"
+        )
+        fc_frame = ttk.Frame(form)
+        fc_frame.grid(row=5, column=1, sticky="w")
+        self.full_confidence_var = tk.IntVar(value=1000)
+        ttk.Spinbox(
+            fc_frame,
+            from_=1,
+            to=100000,
+            increment=100,
+            textvariable=self.full_confidence_var,
+            width=10,
+        ).pack(side="left")
+        ttk.Label(fc_frame, text="(Recommended: 1000)").pack(side="left", padx=(6, 6))
+        ttk.Button(
+            fc_frame, text="Reset", command=self._reset_full_confidence, width=6
+        ).pack(side="left")
+
+        merops_frame = ttk.Frame(form)
+        merops_frame.grid(row=6, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        ttk.Label(merops_frame, text="MEROPS data:").pack(side="left")
+        self.merops_status_var = tk.StringVar(value="")
+        ttk.Label(merops_frame, textvariable=self.merops_status_var).pack(
+            side="left", padx=(4, 8)
+        )
+        self.update_merops_button = ttk.Button(
+            merops_frame,
+            text="Update MEROPS data",
+            command=self._on_update_merops,
+        )
+        self.update_merops_button.pack(side="left")
+        self._refresh_merops_status()
+
         controls = ttk.Frame(self)
         controls.pack(fill="x", **pad)
         self.run_button = ttk.Button(
@@ -142,11 +209,13 @@ class MeropyGUI(tk.Tk):
             state="disabled",
         )
         self.open_output_button.pack(side="left", padx=(8, 0))
+        ttk.Button(controls, text="Help", command=self._show_help).pack(
+            side="left", padx=(8, 0)
+        )
 
         self.progress = ttk.Progressbar(controls, mode="indeterminate", length=200)
         self.progress.pack(side="right")
 
-        # Log pane
         log_frame = ttk.Frame(self)
         log_frame.pack(fill="both", expand=True, **pad)
         ttk.Label(log_frame, text="Log:").pack(anchor="w")
@@ -161,15 +230,12 @@ class MeropyGUI(tk.Tk):
         self.log_text.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
-        # Status bar
         self.status_var = tk.StringVar(value="Ready.")
         ttk.Label(self, textvariable=self.status_var, anchor="w").pack(
             fill="x", padx=8, pady=(0, 6)
         )
 
-    # ------------------------------------------------------------------
-    # File dialogs
-    # ------------------------------------------------------------------
+    # ========================= File dialogs =========================
     def _browse_input(self):
         path = filedialog.askopenfilename(
             title="Select proteomics data file",
@@ -197,9 +263,63 @@ class MeropyGUI(tk.Tk):
         else:
             subprocess.run(["xdg-open", path])
 
-    # ------------------------------------------------------------------
-    # Run / worker thread
-    # ------------------------------------------------------------------
+    # ========================= Parameter helpers =========================
+    def _show_help(self):
+        """Show a single dialog explaining all parameter fields."""
+        message = (
+            "Top N families per catalytic type\n"
+            f"{TOP_FAMILIES_INFO}\n\n"
+            "----------------------------------------\n\n"
+            "Top N substrates to display\n"
+            f"{TOP_SUBSTRATES_INFO}\n\n"
+            "----------------------------------------\n\n"
+            "Full-confidence observation count\n"
+            f"{FULL_CONFIDENCE_INFO}"
+        )
+        messagebox.showinfo("meroPy — Parameter help", message)
+
+    def _reset_full_confidence(self):
+        self.full_confidence_var.set(1000)
+
+    # ========================= MEROPS data =========================
+    def _refresh_merops_status(self):
+        try:
+            status = meroPy.merops_cache_status()
+        except Exception:
+            self.merops_status_var.set("status unknown")
+            return
+
+        if status.get("exists"):
+            mtime = status.get("mtime")
+            when = (
+                datetime.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d")
+                if mtime
+                else "unknown date"
+            )
+            source = status.get("source", "cache")
+            self.merops_status_var.set(f"cached ({source}, updated {when})")
+        else:
+            self.merops_status_var.set("not downloaded — will download on first run")
+
+    def _on_update_merops(self):
+        self._clear_log()
+        self.run_button.configure(state="disabled")
+        self.update_merops_button.configure(state="disabled")
+        self.progress.start(12)
+        self.status_var.set("Updating MEROPS data…")
+
+        threading.Thread(target=self._update_merops_worker, daemon=True).start()
+
+    def _update_merops_worker(self):
+        try:
+            pkl_path, n_families = meroPy.download_and_cache_merops_data(
+                log=self.log_queue.put
+            )
+            self.log_queue.put(("__MEROPS_DONE__", (pkl_path, n_families)))
+        except Exception as e:  # noqa: BLE001 - surface any failure to the GUI
+            self.log_queue.put(("__MEROPS_ERROR__", str(e)))
+
+    # ========================= Run / worker thread =========================
     def _on_run(self):
         input_file = self.input_var.get().strip()
         if not input_file:
@@ -219,22 +339,45 @@ class MeropyGUI(tk.Tk):
             )
             return
         termini = self.termini_var.get()
+        try:
+            full_confidence_n = int(self.full_confidence_var.get())
+            if full_confidence_n <= 0:
+                raise ValueError
+        except (tk.TclError, ValueError):
+            messagebox.showerror(
+                APP_TITLE, "Full-confidence count must be a positive integer."
+            )
+            return
 
         self._clear_log()
         self.run_button.configure(state="disabled")
+        self.update_merops_button.configure(state="disabled")
         self.open_output_button.configure(state="disabled")
         self.progress.start(12)
         self.status_var.set("Running analysis…")
 
         self.worker_thread = threading.Thread(
             target=self._run_worker,
-            args=(input_file, output_dir, top_families, top_substrates, termini),
+            args=(
+                input_file,
+                output_dir,
+                top_families,
+                top_substrates,
+                termini,
+                full_confidence_n,
+            ),
             daemon=True,
         )
         self.worker_thread.start()
 
     def _run_worker(
-        self, input_file, output_dir, top_families, top_substrates, termini
+        self,
+        input_file,
+        output_dir,
+        top_families,
+        top_substrates,
+        termini,
+        full_confidence_n,
     ):
         try:
             meroPy.run_analysis(
@@ -243,15 +386,14 @@ class MeropyGUI(tk.Tk):
                 top_families=top_families,
                 top_substrates=top_substrates,
                 termini=termini,
+                full_confidence_n=full_confidence_n,
                 log=self.log_queue.put,
             )
             self.log_queue.put(("__DONE__", output_dir))
         except Exception as e:  # noqa: BLE001 - surface any failure to the GUI
             self.log_queue.put(("__ERROR__", str(e)))
 
-    # ------------------------------------------------------------------
-    # Log queue draining (main thread only)
-    # ------------------------------------------------------------------
+    # ================== Log queue draining (main thread only) ==================
     def _poll_log_queue(self):
         try:
             while True:
@@ -260,6 +402,10 @@ class MeropyGUI(tk.Tk):
                     self._on_run_complete(item[1])
                 elif isinstance(item, tuple) and item[0] == "__ERROR__":
                     self._on_run_error(item[1])
+                elif isinstance(item, tuple) and item[0] == "__MEROPS_DONE__":
+                    self._on_merops_complete(item[1])
+                elif isinstance(item, tuple) and item[0] == "__MEROPS_ERROR__":
+                    self._on_merops_error(item[1])
                 else:
                     self._append_log(str(item))
         except queue.Empty:
@@ -280,6 +426,7 @@ class MeropyGUI(tk.Tk):
     def _on_run_complete(self, output_dir):
         self.progress.stop()
         self.run_button.configure(state="normal")
+        self.update_merops_button.configure(state="normal")
         self.output_dir_result = output_dir
         self.open_output_button.configure(state="normal")
         self.status_var.set(f"Done. Results saved to: {os.path.abspath(output_dir)}")
@@ -287,9 +434,28 @@ class MeropyGUI(tk.Tk):
     def _on_run_error(self, message):
         self.progress.stop()
         self.run_button.configure(state="normal")
+        self.update_merops_button.configure(state="normal")
         self.status_var.set("Analysis failed.")
         self._append_log(f"\n❌ Error during analysis: {message}")
         messagebox.showerror(APP_TITLE, f"Analysis failed:\n{message}")
+
+    def _on_merops_complete(self, result):
+        pkl_path, n_families = result
+        self.progress.stop()
+        self.run_button.configure(state="normal")
+        self.update_merops_button.configure(state="normal")
+        self._refresh_merops_status()
+        self.status_var.set(
+            f"MEROPS data updated: {n_families} families saved to {pkl_path}"
+        )
+
+    def _on_merops_error(self, message):
+        self.progress.stop()
+        self.run_button.configure(state="normal")
+        self.update_merops_button.configure(state="normal")
+        self.status_var.set("MEROPS data update failed.")
+        self._append_log(f"\n❌ Error updating MEROPS data: {message}")
+        messagebox.showerror(APP_TITLE, f"MEROPS data update failed:\n{message}")
 
 
 def main():

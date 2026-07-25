@@ -13,6 +13,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from bs4 import BeautifulSoup
 import re
+import math
 from typing import Dict, List, Tuple
 import os
 import sys
@@ -105,7 +106,7 @@ class _LogStream:
 
 
 class MeropsAnalyzer:
-    def __init__(self, use_local_data=True):
+    def __init__(self, use_local_data=True, full_confidence_n=1000):
         self.base_url = "https://www.ebi.ac.uk/merops"
         self.ftp_base = "https://ftp.ebi.ac.uk/pub/databases/merops/current_release"
         self.specificity_data = {}
@@ -113,6 +114,11 @@ class MeropsAnalyzer:
         self.substrate_cleavages = None
         self.use_local_data = use_local_data
         self.termini = "both"
+
+        # Number of observed cleavage sites at which a protease family reaches
+        # "full confidence" (weight = 1.0) in calculate_family_weight().
+        # User-controllable; 1000 is the recommended default.
+        self.full_confidence_n = full_confidence_n
 
         self.aa_3to1 = {
             "ALA": "A",
@@ -262,7 +268,7 @@ class MeropsAnalyzer:
         return df
 
     def get_top_families_per_type(
-        self, df: pd.DataFrame, top_n: int = 3
+        self, df: pd.DataFrame, top_n: int = 4
     ) -> Dict[str, List[str]]:
         """
         Get top N families for each catalytic type
@@ -333,7 +339,7 @@ class MeropsAnalyzer:
         for url in urls_to_try:
             try:
                 print(f"  Trying: {url}")
-                response = requests.get(url, timeout=60)
+                response = requests.get(url, timeout=90)
                 response.raise_for_status()
 
                 if save_to_file:
@@ -733,10 +739,18 @@ class MeropsAnalyzer:
         Calculate a weight based on the number of known substrates (observations).
         Penalizes families with very few observations to prevent overfitting to sparse data.
 
-        Weight = min(1.0, log10(N + 1) / 2.0)
-        - N=1   -> 0.15
-        - N=10  -> 0.52
-        - N=100 -> 1.0 (max)
+        Weight = min(1.0, log10(N + 1) / log10(full_confidence_n + 1))
+
+        ``full_confidence_n`` is the observation count that maps to full
+        confidence (weight = 1.0). It is user-controllable via
+        ``self.full_confidence_n``; 1000 is the recommended default and filters
+        out small, study-specific families. Lowering it (e.g. 100) trusts
+        sparse families sooner at the cost of a higher overfitting risk.
+
+        With the recommended default of 1000:
+        - N = 10 -> 1/3 = 0.33
+        - N = 100 -> 2/3 = 0.66
+        - N = 1000 -> 3/3 = 1.0
         """
         if family not in self.specificity_data:
             return 0.0
@@ -749,14 +763,12 @@ class MeropsAnalyzer:
         if n_obs == 0:
             return 0.0
 
-        # Logarithmic weighting
-        # We want ~1000 observations to be "full confidence" to filter out specific small studies
-        # N = 10 -> 1/3 = 0.33
-        # N = 100 -> 2/3 = 0.66
-        # N = 1000 -> 3/3 = 1.0
-        import math
+        # Guard against a non-positive threshold; fall back to the default.
+        full_confidence_n = getattr(self, "full_confidence_n", 1000)
+        if not full_confidence_n or full_confidence_n <= 0:
+            full_confidence_n = 1000
 
-        weight = min(1.0, math.log10(n_obs + 1) / 3.0)
+        weight = min(1.0, math.log10(n_obs + 1) / math.log10(full_confidence_n + 1))
         return weight
 
     def match_motif_to_protease(
@@ -1034,8 +1046,8 @@ class MeropsAnalyzer:
         self,
         df: pd.DataFrame,
         output_prefix: str = "hierarchical_sankey",
-        top_n_families: int = 3,
-        top_n_substrates: int = 10,
+        top_n_families: int = 4,
+        top_n_substrates: int = 25,
     ):
         """
         Create hierarchical Sankey diagram:
@@ -1186,8 +1198,8 @@ class MeropsAnalyzer:
                 go.Sankey(
                     arrangement="snap",
                     node=dict(
-                        pad=15,
-                        thickness=20,
+                        pad=22,
+                        thickness=26,
                         line=dict(color="white", width=2),
                         label=node_labels,
                         color=node_colors,
@@ -1211,7 +1223,7 @@ class MeropsAnalyzer:
                         color=link_colors,
                         hovertemplate="%{source.label} → %{target.label}<br>Count: %{value}<extra></extra>",
                     ),
-                    textfont=dict(size=12, family="Arial"),
+                    textfont=dict(size=16, family="Arial", color="black"),
                 )
             ]
         )
@@ -1222,11 +1234,11 @@ class MeropsAnalyzer:
                 + "<sub>Sample Group → Catalytic Type (A,C,S,M,T) → Protease Family → Substrate</sub>",
                 "x": 0.5,
                 "xanchor": "center",
-                "font": {"size": 20, "family": "Arial Black"},
+                "font": {"size": 26, "family": "Arial Black"},
             },
-            font=dict(size=10, family="Arial"),
-            height=1000,
-            width=1800,
+            font=dict(size=15, family="Arial"),
+            height=1300,
+            width=2200,
             plot_bgcolor="white",
             paper_bgcolor="white",
         )
@@ -1237,7 +1249,7 @@ class MeropsAnalyzer:
 
         try:
             png_file = f"{output_prefix}_diagram.png"
-            fig.write_image(png_file, width=1800, height=1000, scale=3)
+            fig.write_image(png_file, width=2200, height=1300, scale=3)
             print(f"✓ High-res PNG saved: {png_file} (300 DPI)")
         except Exception as e:
             print(f"⚠ Could not save PNG: {e}")
@@ -1354,8 +1366,8 @@ class MeropsAnalyzer:
             data=[
                 go.Sankey(
                     node=dict(
-                        pad=20,
-                        thickness=25,
+                        pad=24,
+                        thickness=28,
                         line=dict(color="white", width=2),
                         label=node_labels,
                         color=node_colors,
@@ -1363,20 +1375,28 @@ class MeropsAnalyzer:
                     link=dict(
                         source=sources, target=targets, value=values, color=link_colors
                     ),
+                    textfont=dict(size=15, family="Arial", color="black"),
                 )
             ]
         )
 
         fig.update_layout(
-            title="Simplified Catalytic Type Analysis<br><sub>Sample → Catalytic Type (A,C,S,M,T) → Substrate</sub>",
-            height=800,
-            width=1400,
+            title={
+                "text": "Simplified Catalytic Type Analysis<br>"
+                + "<sub>Sample → Catalytic Type (A,C,S,M,T) → Substrate</sub>",
+                "x": 0.5,
+                "xanchor": "center",
+                "font": {"size": 22, "family": "Arial Black"},
+            },
+            font=dict(size=14, family="Arial"),
+            height=900,
+            width=1700,
         )
 
         fig.write_html(f"{output_prefix}_diagram.html")
         try:
             fig.write_image(
-                f"{output_prefix}_diagram.png", width=1400, height=800, scale=3
+                f"{output_prefix}_diagram.png", width=1700, height=900, scale=3
             )
         except Exception as e:
             print(f"⚠ Could not save PNG: {e}")
@@ -1385,11 +1405,21 @@ class MeropsAnalyzer:
         return fig
 
     def create_chord_diagram(
-        self, df: pd.DataFrame, sample_group: str, output_file: str
+        self,
+        df: pd.DataFrame,
+        sample_group: str,
+        output_file: str,
+        top_n_substrates: int = 25,
     ):
         """
-        Create high-resolution chord diagram showing catalytic type-substrate connections
-        Updated to show catalytic types instead of individual protease families for better readability
+        Create a high-resolution chord diagram (matplotlib) showing
+        catalytic type-substrate connections.
+
+        Substrates are limited to the top ``top_n_substrates`` by cleavage count
+        (the remainder folded into an "Other substrates" node) so the ring
+        stays readable, and both catalytic-type and substrate labels are drawn
+        with radial rotation, right/left alignment, and truncation to avoid
+        overlap.
         """
         group_df = df[df["sample_group"] == sample_group].copy()
 
@@ -1400,8 +1430,16 @@ class MeropsAnalyzer:
         if "catalytic_type" not in group_df.columns:
             group_df = self.add_catalytic_type_annotation(group_df)
 
+        # Limit substrates to the top N for readability; fold the rest into
+        # a single "Other substrates" node.
+        substrate_counts = group_df["substrate_name"].value_counts()
+        top_substrates = substrate_counts.head(top_n_substrates).index.tolist()
+        group_df["substrate_display"] = group_df["substrate_name"].apply(
+            lambda s: s if s in top_substrates else "Other substrates"
+        )
+
         catalytic_types = sorted(group_df["catalytic_type"].unique())
-        substrates = sorted(group_df["substrate_name"].unique())
+        substrates = sorted(group_df["substrate_display"].unique())
         all_nodes = catalytic_types + substrates
         n_catalytic_types = len(catalytic_types)
         n_nodes = len(all_nodes)
@@ -1409,10 +1447,17 @@ class MeropsAnalyzer:
 
         for _, row in group_df.iterrows():
             cat_type_idx = catalytic_types.index(row["catalytic_type"])
-            substrate_idx = n_catalytic_types + substrates.index(row["substrate_name"])
+            substrate_idx = n_catalytic_types + substrates.index(
+                row["substrate_display"]
+            )
             matrix[cat_type_idx, substrate_idx] += 1
 
-        fig, ax = plt.subplots(figsize=(14, 14), dpi=300)
+        # Scale the figure (in inches, at fixed dpi) up with node count so the
+        # larger fonts below get proportionally more room around the ring and
+        # don't overlap. The data-space layout (unit circle) stays fixed;
+        # only the physical canvas grows, increasing pixels-per-label.
+        fig_dim = float(np.clip(0.65 * n_nodes, 16, 28))
+        fig, ax = plt.subplots(figsize=(fig_dim, fig_dim), dpi=300)
         ax.set_aspect("equal")
         ax.axis("off")
         angles = np.linspace(0, 2 * np.pi, n_nodes, endpoint=False)
@@ -1473,7 +1518,9 @@ class MeropsAnalyzer:
                 zorder=10,
             )
 
-        label_distance_base = 1.18
+        # Draw labels for BOTH catalytic types and substrates. Each label is
+        # rotated to follow the circle and aligned so text reads outward,
+        # which keeps them legible and non-overlapping even when crowded.
         for i, (pos, label) in enumerate(zip(positions, all_nodes)):
             angle = angles[i]
 
@@ -1483,38 +1530,49 @@ class MeropsAnalyzer:
             else:
                 ha = "right"
                 rotation = np.degrees(angle) + 180
-            current_distance = label_distance_base
-            if i < n_catalytic_types:
-                current_distance += (i % 3) * 0.18
-            label_pos = pos * current_distance
-            display_label = label if len(label) <= 20 else label[:17] + "..."
 
-            if i < n_catalytic_types:
+            is_cat_type = i < n_catalytic_types
+            display_label = label if len(label) <= 20 else label[:17] + "..."
+            label_pos = pos * 1.1
+
+            if is_cat_type:
                 ax.text(
                     label_pos[0],
                     label_pos[1],
                     display_label,
                     rotation=rotation,
+                    rotation_mode="anchor",
                     ha=ha,
                     va="center",
-                    fontsize=11,
+                    fontsize=16,
                     fontweight="bold",
                     bbox=dict(
-                        boxstyle="round,pad=0.4",
-                        facecolor=color,
+                        boxstyle="round,pad=0.35",
+                        facecolor=node_colors[i],
                         alpha=0.85,
                         edgecolor="white",
-                        linewidth=2,
+                        linewidth=1.5,
                     ),
                 )
             else:
-                pass
+                ax.text(
+                    label_pos[0],
+                    label_pos[1],
+                    display_label,
+                    rotation=rotation,
+                    rotation_mode="anchor",
+                    ha=ha,
+                    va="center",
+                    fontsize=12,
+                    fontweight="bold",
+                    color="#34495E",
+                )
 
         plt.title(
             f"Catalytic Type-Substrate Connections\nSample Group: {sample_group}",
-            fontsize=18,
+            fontsize=22,
             fontweight="bold",
-            pad=20,
+            pad=24,
         )
 
         legend_elements = []
@@ -1536,8 +1594,8 @@ class MeropsAnalyzer:
             loc="upper right",
             bbox_to_anchor=(1.18, 1.0),
             title="Catalytic Types (n cleavages)",
-            title_fontsize=11,
-            fontsize=10,
+            title_fontsize=15,
+            fontsize=13,
             frameon=True,
             fancybox=True,
             shadow=True,
@@ -1546,8 +1604,9 @@ class MeropsAnalyzer:
             framealpha=0.95,
         )
 
-        ax.set_xlim(-1.6, 1.6)
-        ax.set_ylim(-1.6, 1.6)
+        # Widen limits so rotated outer labels (now larger) are not clipped.
+        ax.set_xlim(-2.1, 2.1)
+        ax.set_ylim(-2.1, 2.1)
 
         plt.tight_layout()
         plt.savefig(output_file, dpi=300, bbox_inches="tight", facecolor="white")
@@ -1830,9 +1889,13 @@ class MeropsAnalyzer:
 
         print("\nGenerating summary statistics plots...")
 
-        fig, ax = plt.subplots(figsize=(10, 6), dpi=300)
-
         family_counts = df["protease_family"].value_counts()
+
+        # Widen the figure with the number of families so larger tick labels
+        # have room and don't crowd/overlap.
+        fig_width = max(10, 0.75 * len(family_counts))
+        fig, ax = plt.subplots(figsize=(fig_width, 7), dpi=300)
+
         colors = [
             self.get_protease_color_scheme().get(fam, "#95A5A6")
             for fam in family_counts.index
@@ -1847,11 +1910,12 @@ class MeropsAnalyzer:
         )
         ax.set_xticks(range(len(family_counts)))
         ax.set_xticklabels(
-            family_counts.index, rotation=45, ha="right", fontsize=11, fontweight="bold"
+            family_counts.index, rotation=45, ha="right", fontsize=14, fontweight="bold"
         )
-        ax.set_ylabel("Number of Cleavages", fontsize=12, fontweight="bold")
+        ax.tick_params(axis="y", labelsize=13)
+        ax.set_ylabel("Number of Cleavages", fontsize=16, fontweight="bold")
         ax.set_title(
-            "Protease Family Distribution", fontsize=14, fontweight="bold", pad=20
+            "Protease Family Distribution", fontsize=19, fontweight="bold", pad=20
         )
         ax.grid(axis="y", alpha=0.3, linestyle="--")
 
@@ -1863,7 +1927,7 @@ class MeropsAnalyzer:
                 f"{int(height)}",
                 ha="center",
                 va="bottom",
-                fontsize=9,
+                fontsize=12,
                 fontweight="bold",
             )
 
@@ -1885,11 +1949,14 @@ class MeropsAnalyzer:
         print(f"✓ Saved: protease_family_distribution.png")
         print(f"  └─ Data: plot_data/protease_family_distribution_data.tsv")
 
-        fig, ax = plt.subplots(figsize=(10, 6), dpi=300)
-
         sample_protease = (
             df.groupby(["sample_group", "protease_family"]).size().unstack(fill_value=0)
         )
+
+        # Widen with the number of sample groups (x categories) so larger
+        # tick labels don't crowd; the family legend sits outside the axes.
+        fig_width = max(10, 1.4 * len(sample_protease.index))
+        fig, ax = plt.subplots(figsize=(fig_width, 7), dpi=300)
 
         sample_protease.plot(
             kind="bar",
@@ -1902,15 +1969,16 @@ class MeropsAnalyzer:
             linewidth=1,
         )
 
-        ax.set_xlabel("Sample Group", fontsize=12, fontweight="bold")
-        ax.set_ylabel("Number of Cleavages", fontsize=12, fontweight="bold")
+        ax.set_xlabel("Sample Group", fontsize=16, fontweight="bold")
+        ax.set_ylabel("Number of Cleavages", fontsize=16, fontweight="bold")
         ax.set_title(
-            "Protease Activity by Sample Group", fontsize=14, fontweight="bold", pad=20
+            "Protease Activity by Sample Group", fontsize=19, fontweight="bold", pad=20
         )
+        ax.tick_params(axis="y", labelsize=13)
         ax.legend(
             title="Protease Family",
-            title_fontsize=11,
-            fontsize=10,
+            title_fontsize=14,
+            fontsize=12,
             bbox_to_anchor=(1.05, 1),
             loc="upper left",
         )
@@ -1918,7 +1986,7 @@ class MeropsAnalyzer:
             sample_protease.index,
             rotation=45,
             ha="right",
-            fontsize=11,
+            fontsize=14,
             fontweight="bold",
         )
         ax.grid(axis="y", alpha=0.3, linestyle="--")
@@ -1943,8 +2011,11 @@ class MeropsAnalyzer:
                 output_file=str(output_path / "positional_frequency_heatmap.png"),
             )
 
-        fig, ax = plt.subplots(figsize=(10, 6), dpi=300)
         substrate_counts = df["substrate_name"].value_counts().head(15)
+
+        # Taller figure gives each horizontal bar/label more vertical room at
+        # the larger font size below.
+        fig, ax = plt.subplots(figsize=(12, 9), dpi=300)
 
         bars = ax.barh(
             range(len(substrate_counts)),
@@ -1954,11 +2025,12 @@ class MeropsAnalyzer:
             linewidth=1,
         )
         ax.set_yticks(range(len(substrate_counts)))
-        ax.set_yticklabels(substrate_counts.index, fontsize=10)
-        ax.set_xlabel("Number of Cleavages", fontsize=12, fontweight="bold")
+        ax.set_yticklabels(substrate_counts.index, fontsize=13)
+        ax.tick_params(axis="x", labelsize=13)
+        ax.set_xlabel("Number of Cleavages", fontsize=16, fontweight="bold")
         ax.set_title(
             "Top 15 Substrates by Cleavage Count",
-            fontsize=14,
+            fontsize=19,
             fontweight="bold",
             pad=20,
         )
@@ -1973,7 +2045,7 @@ class MeropsAnalyzer:
                 f" {int(width)}",
                 ha="left",
                 va="center",
-                fontsize=9,
+                fontsize=12,
                 fontweight="bold",
             )
 
@@ -1997,7 +2069,9 @@ class MeropsAnalyzer:
 
         print(f"✓ All summary statistics plots saved to: {output_dir}")
 
-    def create_all_chord_diagrams(self, df: pd.DataFrame, output_dir: str):
+    def create_all_chord_diagrams(
+        self, df: pd.DataFrame, output_dir: str, top_n_substrates: int = 15
+    ):
         """
         Create chord diagrams for each sample group showing catalytic type connections
         """
@@ -2012,7 +2086,9 @@ class MeropsAnalyzer:
         for sample_group in df["sample_group"].unique():
             safe_name = sample_group.replace(" ", "_").replace("/", "_")
             output_file = output_path / f"chord_{safe_name}.png"
-            self.create_chord_diagram(df, sample_group, str(output_file))
+            self.create_chord_diagram(
+                df, sample_group, str(output_file), top_n_substrates=top_n_substrates
+            )
 
         print(f"✓ All chord diagrams saved to: {output_dir}")
 
@@ -2020,7 +2096,7 @@ class MeropsAnalyzer:
         """Create plots specific to catalytic type analysis and save TSV data"""
         output_path = PathlibPath(output_dir)
         data_path = output_path / "plot_data"
-        fig, ax = plt.subplots(figsize=(10, 6), dpi=300)
+        fig, ax = plt.subplots(figsize=(10, 7), dpi=300)
         cat_counts = df["catalytic_type"].value_counts()
         colors = [
             self.get_catalytic_type_color_scheme().get(ct, "#95A5A6")
@@ -2036,12 +2112,13 @@ class MeropsAnalyzer:
         )
         ax.set_xticks(range(len(cat_counts)))
         ax.set_xticklabels(
-            cat_counts.index, rotation=45, ha="right", fontsize=11, fontweight="bold"
+            cat_counts.index, rotation=45, ha="right", fontsize=14, fontweight="bold"
         )
-        ax.set_ylabel("Number of Cleavages", fontsize=12, fontweight="bold")
+        ax.tick_params(axis="y", labelsize=13)
+        ax.set_ylabel("Number of Cleavages", fontsize=16, fontweight="bold")
         ax.set_title(
             "Catalytic Type Distribution (A, C, S, M, T only)",
-            fontsize=14,
+            fontsize=19,
             fontweight="bold",
             pad=20,
         )
@@ -2055,7 +2132,7 @@ class MeropsAnalyzer:
                 f"{int(height)}",
                 ha="center",
                 va="bottom",
-                fontsize=9,
+                fontsize=12,
                 fontweight="bold",
             )
 
@@ -2076,10 +2153,14 @@ class MeropsAnalyzer:
         print(f"✓ Saved: catalytic_type_distribution.png")
         print(f"  └─ Data: plot_data/catalytic_type_distribution_data.tsv")
 
-        fig, ax = plt.subplots(figsize=(12, 6), dpi=300)
         sample_cat = (
             df.groupby(["sample_group", "catalytic_type"]).size().unstack(fill_value=0)
         )
+
+        # Widen with the number of sample groups so larger tick labels don't
+        # crowd; the catalytic-type legend sits outside the axes.
+        fig_width = max(12, 1.4 * len(sample_cat.index))
+        fig, ax = plt.subplots(figsize=(fig_width, 7), dpi=300)
         colors = [
             self.get_catalytic_type_color_scheme().get(col, "#95A5A6")
             for col in sample_cat.columns
@@ -2093,16 +2174,25 @@ class MeropsAnalyzer:
             linewidth=1,
             stacked=False,
         )
-        ax.set_xlabel("Sample Group", fontsize=12, fontweight="bold")
-        ax.set_ylabel("Number of Cleavages", fontsize=12, fontweight="bold")
+        ax.set_xlabel("Sample Group", fontsize=16, fontweight="bold")
+        ax.set_ylabel("Number of Cleavages", fontsize=16, fontweight="bold")
         ax.set_title(
             "Catalytic Type Activity by Sample Group",
-            fontsize=14,
+            fontsize=19,
             fontweight="bold",
             pad=20,
         )
-        ax.legend(title="Catalytic Type", bbox_to_anchor=(1.05, 1), loc="upper left")
-        ax.set_xticklabels(sample_cat.index, rotation=45, ha="right")
+        ax.tick_params(axis="y", labelsize=13)
+        ax.legend(
+            title="Catalytic Type",
+            title_fontsize=14,
+            fontsize=12,
+            bbox_to_anchor=(1.05, 1),
+            loc="upper left",
+        )
+        ax.set_xticklabels(
+            sample_cat.index, rotation=45, ha="right", fontsize=14, fontweight="bold"
+        )
         ax.grid(axis="y", alpha=0.3, linestyle="--")
 
         plt.tight_layout()
@@ -2187,6 +2277,71 @@ class MeropsAnalyzer:
         return "\n".join(report)
 
 
+def merops_cache_status():
+    """
+    Report the status of the parsed MEROPS cache (``merops_data.pkl``).
+
+    Returns a dict with:
+      - ``exists``: bool, whether a usable pkl was found
+      - ``path``: str or None, the path that will be used
+      - ``mtime``: float or None, last-modified epoch seconds
+      - ``source``: "app-data" | "bundled" | None
+    """
+    app_cache_file = str(get_app_data_dir() / "merops_data.pkl")
+    bundled_cache_file = resource_path("merops_data.pkl")
+
+    for path, source in ((app_cache_file, "app-data"), (bundled_cache_file, "bundled")):
+        if os.path.exists(path):
+            return {
+                "exists": True,
+                "path": path,
+                "mtime": os.path.getmtime(path),
+                "source": source,
+            }
+
+    return {"exists": False, "path": None, "mtime": None, "source": None}
+
+
+def _download_and_cache_impl():
+    """
+    Download MEROPS substrate data, parse it, and write the parsed dict to the
+    writable app-data cache (``merops_data.pkl``). Returns (pkl_path, n_families).
+    Raises RuntimeError on failure.
+    """
+    analyzer = MeropsAnalyzer(use_local_data=False)
+
+    cleavage_text = analyzer.download_merops_substrate_data(save_to_file=False)
+    if not cleavage_text:
+        raise RuntimeError("Could not download MEROPS data from any known URL.")
+
+    specificity_data = analyzer.parse_merops_cleavage_data(cleavage_text)
+    if not specificity_data or len(specificity_data) == 0:
+        raise RuntimeError(
+            "Downloaded MEROPS data did not contain usable specificity information."
+        )
+
+    pkl_path = str(get_app_data_dir() / "merops_data.pkl")
+    with open(pkl_path, "wb") as f:
+        pickle.dump(specificity_data, f)
+
+    print(f"✓ Saved parsed MEROPS data to {pkl_path}")
+    print(f"✓ {len(specificity_data)} protease families with specificity data")
+
+    return pkl_path, len(specificity_data)
+
+
+def download_and_cache_merops_data(log=print):
+    """
+    Download and cache MEROPS data, optionally routing progress through a
+    ``log`` callback (e.g. the GUI log queue). Returns (pkl_path, n_families).
+    """
+    if log is print:
+        return _download_and_cache_impl()
+
+    with contextlib.redirect_stdout(_LogStream(log)):
+        return _download_and_cache_impl()
+
+
 def get_user_parameters():
     """
     Interactive function to get analysis parameters from user
@@ -2198,10 +2353,10 @@ def get_user_parameters():
     while True:
         try:
             top_families = input(
-                "\nTop N families to show per catalytic type [default: 3]: "
+                "\nTop N families to show per catalytic type [default: 4]: "
             ).strip()
             if top_families == "":
-                top_families = 3
+                top_families = 4
                 break
             top_families = int(top_families)
             if top_families > 0:
@@ -2213,10 +2368,10 @@ def get_user_parameters():
     while True:
         try:
             top_substrates = input(
-                "Top N substrates to display [default: 10]: "
+                "Top N substrates to display [default: 25]: "
             ).strip()
             if top_substrates == "":
-                top_substrates = 10
+                top_substrates = 25
                 break
             top_substrates = int(top_substrates)
             if top_substrates > 0:
@@ -2247,13 +2402,29 @@ def get_user_parameters():
             break
         print("Please enter 1, 2, or 3.")
 
+    while True:
+        try:
+            full_confidence_n = input(
+                "\nFull-confidence observation count (Recommended: 1000): "
+            ).strip()
+            if full_confidence_n == "":
+                full_confidence_n = 1000
+                break
+            full_confidence_n = int(full_confidence_n)
+            if full_confidence_n > 0:
+                break
+            print("Please enter a positive number.")
+        except ValueError:
+            print("Invalid input. Please enter a number.")
+
     print(f"\n✓ Using parameters:")
     print(f"  - Top families per type: {top_families}")
     print(f"  - Top substrates: {top_substrates}")
     print(f"  - Termini analyzed: {termini_labels[termini]}")
+    print(f"  - Full-confidence N: {full_confidence_n}")
     print("=" * 60 + "\n")
 
-    return top_families, top_substrates, termini
+    return top_families, top_substrates, termini, full_confidence_n
 
 
 def run_analysis(
@@ -2262,6 +2433,7 @@ def run_analysis(
     top_families=3,
     top_substrates=10,
     termini="both",
+    full_confidence_n=1000,
     log=print,
 ):
     """
@@ -2272,23 +2444,41 @@ def run_analysis(
     Progress is reported via ``print()`` throughout the pipeline; pass a
     ``log`` callback (e.g. a GUI log-widget appender) to redirect that
     output instead of printing to stdout.
+
+    ``full_confidence_n`` sets the observation count at which a protease family
+    reaches full confidence in the weighting (recommended: 1000).
     """
     if log is print:
         # Default case (CLI): no redirection needed, avoids the overhead
         # (and, since `print` itself writes to `sys.stdout`, the infinite
         # recursion) of routing stdout through a stream that calls `print`.
         return _run_analysis_impl(
-            input_file, output_dir_name, top_families, top_substrates, termini
+            input_file,
+            output_dir_name,
+            top_families,
+            top_substrates,
+            termini,
+            full_confidence_n,
         )
 
     with contextlib.redirect_stdout(_LogStream(log)):
         return _run_analysis_impl(
-            input_file, output_dir_name, top_families, top_substrates, termini
+            input_file,
+            output_dir_name,
+            top_families,
+            top_substrates,
+            termini,
+            full_confidence_n,
         )
 
 
 def _run_analysis_impl(
-    input_file, output_dir_name, top_families, top_substrates, termini
+    input_file,
+    output_dir_name,
+    top_families,
+    top_substrates,
+    termini,
+    full_confidence_n=1000,
 ):
     output_dir = PathlibPath(output_dir_name)
     output_dir.mkdir(exist_ok=True)
@@ -2304,7 +2494,8 @@ def _run_analysis_impl(
     print("Initializing MEROPS analyzer...")
     analyzer = MeropsAnalyzer()
     analyzer.termini = termini
-    print("✓ MEROPS data loaded")
+    analyzer.full_confidence_n = full_confidence_n
+    print(f"✓ MEROPS data loaded (full-confidence N = {full_confidence_n})")
 
     print(f"\nLoading data from {input_file}...")
     df = analyzer.load_proteomics_data(input_file)
@@ -2378,7 +2569,9 @@ def _run_analysis_impl(
 
     print("\nGenerating chord diagrams...")
     chord_dir = output_dir / "chord_diagrams"
-    analyzer.create_all_chord_diagrams(df_annotated, str(chord_dir))
+    analyzer.create_all_chord_diagrams(
+        df_annotated, str(chord_dir), top_n_substrates=top_substrates
+    )
 
     print("\nGenerating summary statistics plots...")
     stats_dir = output_dir / "summary_statistics"
@@ -2551,7 +2744,7 @@ Example:
         print(f"❌ Error: File not found: {args.input_file}")
         sys.exit(1)
 
-    top_families, top_substrates, termini = get_user_parameters()
+    top_families, top_substrates, termini, full_confidence_n = get_user_parameters()
 
     try:
         run_analysis(
@@ -2560,6 +2753,7 @@ Example:
             top_families=top_families,
             top_substrates=top_substrates,
             termini=termini,
+            full_confidence_n=full_confidence_n,
         )
     except Exception as e:
         print(f"\n❌ Error during analysis: {e}")
