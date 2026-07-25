@@ -15,49 +15,36 @@ is bundled so the app runs fully offline.
 
 ## Prerequisites
 
-- Python 3.10+ matching the target OS/architecture (PyInstaller cannot
-  cross-compile — build on macOS for macOS, Windows for Windows, Linux for
-  Linux).
-- `merops_data.pkl` present in the repo root. It's `.gitignore`d (it's a
-  generated cache), so if you're building from a fresh clone, run the CLI
-  once against any input file first to regenerate it:
-  `python meroPy.py -i data/PXD001217.tsv`.
-- **Build in a clean virtual environment scoped to `requirements.txt` —
-  never in a shared/general-purpose environment (e.g. your conda `base`).**
-  This is not optional. PyInstaller's static analysis imports *every*
-  submodule it can find of packages like `plotly` and `pandas`, including
-  ones meroPy never uses (e.g. `plotly.figure_factory`, which pulls in
-  `pyarrow`). If that environment has numpy 2.x alongside other packages
-  still compiled against numpy 1.x (`pyarrow`, `scikit-image`, ...) —
-  common in a large, long-lived conda base env — you'll hit binary
-  incompatibility errors during the build, PyInstaller hook mismatches
-  (e.g. a `rapidfuzz` hook warning), and even conda's own solver can break
-  if `pip` upgrades a package conda relies on internally.
+Here are the steps to build and use the meroPy app after downloading/cloning the repo:
 
-  ```bash
-  python3 -m venv .venv
-  source .venv/bin/activate        # .venv\Scripts\activate on Windows
-  pip install --upgrade pip
-  pip install -r requirements.txt
-  pyinstaller meropy.spec --noconfirm
-  ```
+1. Open your Conda terminal and create a dedicated environment for meroPy as follows:
+```bash
+conda create --name meropy python=3.11
+```
 
-  If you don't have a plain `python3` outside conda, use
-  `conda create -n meropy-build python=3.11 && conda activate meropy-build`
-  and `pip install -r requirements.txt` inside that *dedicated* env — just
-  don't build from `base` or any environment with unrelated heavy packages
-  installed.
+2. Activate the meropy environment:
+```bash
+conda activate meroPy
+```
 
-## Build steps
+3. Enter your working directory:
+```bash
+cd path/to/where/you/downloaded/meroPy-main
+```
 
+4. Install the requirements:
 ```bash
 pip install -r requirements.txt
+```
+
+5. Build the meroPy app:
+```bash
 pyinstaller meropy.spec --noconfirm
 ```
 
-The artifact appears under `dist/`:
+The executable appears under `dist/` folder:
 
-| OS      | Artifact                |
+| OS      | Executable                |
 |---------|--------------------------|
 | macOS   | `dist/meroPy` (or `.app` if built with `--windowed` app bundle conventions) |
 | Windows | `dist/meroPy.exe`        |
