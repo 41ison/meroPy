@@ -42,6 +42,29 @@ pip install -r requirements.txt
 pyinstaller meropy.spec --noconfirm
 ```
 
+## If you don't have Conda installed, you still can build meroPy GUI as follows:
+
+1. Open your terminal and create a dedicated environment for meroPy as follows:
+ ```bash
+ python -m venv meropy python=3.11
+ ```
+
+2. Activate the meropy environment:
+```bash
+# macOS / Linux
+source meropy/bin/activate
+
+# Windows (Command Prompt)
+meropy\Scripts\activate
+
+# Windows (PowerShell)
+.\meropy\Scripts\Activate.ps1 
+```
+
+Once activated, you will see (meropy) appear at the beginning of your terminal prompt.
+
+- From this point, you can follow the same steps from 3-5 from previous 
+
 The executable appears under `dist/` folder:
 
 | OS      | Executable                |
