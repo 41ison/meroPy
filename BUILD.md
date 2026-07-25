@@ -63,6 +63,22 @@ The artifact appears under `dist/`:
 | Windows | `dist/meroPy.exe`        |
 | Linux   | `dist/meroPy` (ELF binary) |
 
+## Using the app: analysis parameters
+
+The GUI exposes the same options as the CLI through widgets. Besides the
+input file and output directory, users can adjust:
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| Top N families per catalytic type | 4 | Families shown individually per catalytic type in the hierarchical Sankey diagram; the rest are grouped into a "[Catalytic Type] - Other" category. |
+| Top N substrates to display | 25 | Maximum number of individual substrates shown in the visualizations; the remainder are folded into an "Other substrates" category. |
+| Termini to analyze | Both | Restrict the analysis to N-terminal, C-terminal, or both termini. |
+| Full-confidence observation count | 1000 | Observation count mapping to full confidence (weight = 1.0). A **Reset** button restores the recommended default. |
+
+A single **Help** button in the controls row (next to *Open output folder*)
+opens one dialog documenting all of these parameters, so end users get the
+guidance without needing the README.
+
 ## `--onefile` vs `--onedir`
 
 `meropy.spec` builds `--onefile` by default (single binary, slower cold

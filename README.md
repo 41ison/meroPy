@@ -81,6 +81,21 @@ You can view complete command-line documentation using the `--help` argument:
 python meroPy.py --help
 ```
 
+## Graphical User Interface (GUI)
+
+If you prefer not to use the command line, meroPy ships with a desktop GUI (`meropy_gui.py`) that exposes the same analysis through point-and-click widgets. See [BUILD.md](https://github.com/41ison/meroPy/blob/main/BUILD.md) for how to build and package it.
+
+The GUI lets you pick the input file and output directory and adjust the following analysis parameters:
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| Top N families per catalytic type | 4 | How many protease families are shown individually per catalytic type in the hierarchical Sankey diagram; the rest are grouped into a "[Catalytic Type] - Other" category. |
+| Top N substrates to display | 25 | Maximum number of individual substrates shown in the visualizations; remaining substrates are aggregated into an "Other substrates" category. |
+| Termini to analyze | Both | Restrict the analysis to N-terminal, C-terminal, or both termini. |
+| Full-confidence observation count | 1000 | Observation count that maps to full confidence (weight = 1.0) using `min(1.0, log10(N + 1) / log10(full_confidence_n + 1))`. Lowering it trusts sparse families sooner at the cost of higher overfitting risk. |
+
+A **Help** button in the controls row opens a single dialog that explains all of these parameters, so the guidance is always available while you set up a run.
+
 ## Output files
 
 Running meroPy generates several figures and tables within the defined output folder:
