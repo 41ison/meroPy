@@ -153,7 +153,7 @@ Warning: Could not load MEROPS data. Using built-in knowledge...
 
 ------------------------------------------------------------------------
 
-## References you may want to read
+## References you might want to read
 
 > Rawlings ND, Morton FR, Barrett AJ. MEROPS: the peptidase database. Nucleic Acids Res. 2006;1;34(Database issue):D270-2. doi: 10.1093/nar/gkj089.
 
