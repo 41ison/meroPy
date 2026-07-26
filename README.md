@@ -94,7 +94,7 @@ The GUI lets you pick the input file and output directory and adjust the followi
 | Termini to analyze | Both | Restrict the analysis to N-terminal, C-terminal, or both termini. |
 | Full-confidence observation count | 1000 | Observation count that maps to full confidence (weight = 1.0) using `min(1.0, log10(N + 1) / log10(full_confidence_n + 1))`. Lowering it trusts sparse families sooner at the cost of higher overfitting risk. |
 
-A **Help** button in the controls row opens a single dialog that explains all of these parameters, so the guidance is always available while you set up a run.
+A **Help** button in the controls row opens a single dialog that explains all of these parameters, and a **Reset** button restores the Full-confidence observation count to its recommended default.
 
 ## Output files
 

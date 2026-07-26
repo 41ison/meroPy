@@ -1,7 +1,6 @@
 # Building meroPy as a desktop app
 
-We provide a Tkinter GUI (`meropy_gui.py`) packaged with PyInstaller
-into a single double-click executable. To use the Build and use the GUI, you will need [Python3](https://www.python.org) installed in your machine. [Conda](https://anaconda.org/channels/anaconda/packages/conda/overview) is optional.
+We provide a Tkinter GUI (`meropy_gui.py`) packaged with PyInstaller into a single double-click executable. To use the Build and use the GUI, you will need [Python3](https://www.python.org) installed in your machine. [Conda](https://anaconda.org/channels/anaconda/packages/conda/overview) is optional.
 
 ## The GUI for meroPy look like this
 
@@ -20,7 +19,7 @@ into a single double-click executable. To use the Build and use the GUI, you wil
 
 1. Open your Conda terminal and create a dedicated environment for meroPy as follows:
 ```bash
-conda create --name meropy python=3.11
+conda create --name meroPy python=3.11
 ```
 
 2. Activate the meropy environment:
@@ -28,7 +27,7 @@ conda create --name meropy python=3.11
 conda activate meroPy
 ```
 
-Once activated, you will see (meropy) appear at the beginning of your terminal prompt.
+Once activated, you will see (meroPy) appear at the beginning of your terminal prompt.
 
 3. Enter your working directory:
 ```bash
@@ -95,9 +94,9 @@ input file and output directory, users can adjust:
 | Top N families per catalytic type | 4 | Families shown individually per catalytic type in the hierarchical Sankey diagram; the rest are grouped into a "[Catalytic Type] - Other" category. |
 | Top N substrates to display | 25 | Maximum number of individual substrates shown in the visualizations; the remainder are folded into an "Other substrates" category. |
 | Termini to analyze | Both | Restrict the analysis to N-terminal, C-terminal, or both termini. |
-| Full-confidence observation count | 1000 | Observation count mapping to full confidence (weight = 1.0). A **Reset** button restores the recommended default. |
+| Full-confidence observation count | 1000 | Observation count that maps to full confidence (weight = 1.0) using `min(1.0, log10(N + 1) / log10(full_confidence_n + 1))`. Lowering it trusts sparse families sooner at the cost of higher overfitting risk. |
 
-A quick **Help** button in available in the panel
+A **Help** button in the controls row opens a single dialog that explains all of these parameters, and a **Reset** button restores the Full-confidence observation count to its recommended default.
 
 ## `--onefile` vs `--onedir`
 
@@ -111,32 +110,6 @@ onefile = False
 
 then rebuild. This produces `dist/meroPy/` (a directory of files) with a
 faster launch time, at the cost of a less "single-file" distribution.
-
-## Per-OS notes
-
-### macOS
-- Unsigned builds trigger Gatekeeper. Users must right-click → **Open** the
-  first time, or run:
-  ```bash
-  xattr -d com.apple.quarantine dist/meroPy
-  ```
-- For a polished release, codesign with a Developer ID certificate and
-  notarize via `xcrun notarytool` — not required for local/internal use.
-
-### Windows
-- Unsigned `.exe` files trigger SmartScreen ("Windows protected your PC").
-  Users can click **More info → Run anyway**.
-- For a polished release, sign the binary with an Authenticode certificate.
-
-### Linux
-- Build on the oldest glibc version you need to support, for broadest
-  compatibility (older glibc binaries run on newer systems, not vice versa).
-
-## Cross-platform builds without owning all three OSes
-
-See `.github/workflows/build.yml` for a GitHub Actions matrix
-(`macos-latest`, `windows-latest`, `ubuntu-latest`) that builds and uploads
-all three artifacts automatically.
 
 ## Noise you can ignore during the build
 
