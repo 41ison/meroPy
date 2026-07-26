@@ -84,6 +84,44 @@ The executable appears under `dist/` folder:
 | Windows | `dist/meroPy.exe`        |
 | Linux   | `dist/meroPy` (ELF binary) |
 
+## macOS: "meroPy is damaged" or "cannot be opened" (Gatekeeper)
+
+On macOS, apps that are downloaded (from GitHub, a browser, email, or AirDrop)
+are tagged with a `com.apple.quarantine` flag. Because meroPy is not signed with
+an Apple **Developer ID** certificate and notarized by Apple, Gatekeeper blocks
+the first launch with a message such as *"meroPy is damaged and can't be
+opened"* or *"cannot be opened because it is from an unidentified developer"*.
+
+This is expected — the app is not actually damaged. Use **one** of the
+workarounds below. (Building the app yourself from source does *not* add the
+quarantine flag, so you only need this when running a copy someone sent or that
+you downloaded.)
+
+### Option 1 — Right-click → Open (no terminal needed)
+
+1. In Finder, locate the `meroPy` app.
+2. **Right-click** (or Control-click) it and choose **Open**.
+3. In the dialog that appears, click **Open** again.
+
+macOS remembers this choice, so you only do it once per machine. If the dialog
+only offers a **Cancel/Move to Trash** button with no **Open**, use Option 2.
+
+### Option 2 — Remove the quarantine flag from Terminal
+
+Open **Terminal** and run (adjust the path to where the app actually lives):
+
+```bash
+xattr -dr com.apple.quarantine /path/to/meroPy
+```
+
+For example, if it is in your Downloads folder:
+
+```bash
+xattr -dr com.apple.quarantine ~/Downloads/meroPy
+```
+
+Then double-click the app as usual.
+
 ## Using the app: analysis parameters
 
 The GUI exposes the same options as the CLI through widgets. Besides the
