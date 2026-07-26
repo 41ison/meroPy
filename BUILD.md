@@ -15,7 +15,7 @@ We provide a Tkinter GUI (`meropy_gui.py`) packaged with PyInstaller into a sing
 ### Using Conda for managing the virtual environments (venv)
 
 > [!NOTE]
-> The advantage is the full control of the containerized Python and libraries versions.
+> The benefit is total control over Python versions and libraries within containers.
 
 1. Open your Conda terminal and create a dedicated environment for meroPy as follows:
 ```bash
@@ -47,9 +47,9 @@ pyinstaller meropy.spec --noconfirm
 ### If you don't use Conda
 
 > [!NOTE]
-> If you don't use Conda and have installed the updated release of Python, you will need UV to install a downgraded version of Python in an virtual enviroment. Otherwise, you can install the specific Python version, that is 3.11.
+> If you do not use Conda and already have the latest version of Python installed, you will need `uv` to install an earlier version of Python in a virtual environment. Otherwise, you can install the specific Python version, which is 3.11.
 
-1. Install uv
+1. Install `uv`
 ```bash
 # for MacOS via homebrew - Open terminal and run:
 brew install uv
@@ -66,7 +66,7 @@ winget install --id=astral-sh.uv
 uv venv meropy --python 3.11
 ```
 
-3. Install the requirements. No need to activate the venv. Replace the `path/to/requirements.txt` for your local path to the `meroPy-main/requirements.txt` file.
+3. Install the requirements. No need to activate the `venv`. Replace the `path/to/requirements.txt` for your local path to the `meroPy-main/requirements.txt` file.
 ```bash
 uv pip install -p meropy -r path/to/requirements.txt
 ```
