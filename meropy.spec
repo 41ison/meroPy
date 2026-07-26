@@ -37,15 +37,22 @@ else:
     icon_file = None
 
 # Code signing (macOS only).
+#   - Default is None: PyInstaller leaves the linker's default ad-hoc
+#     signatures in place. Do NOT force ad-hoc re-signing here (codesign_identity
+#     = "-"): that enables library validation on the bootloader, which then
+#     refuses to load the ad-hoc-signed bundled libpython and fails at launch
+#     with "... have different Team IDs".
 #   - Set MEROPY_CODESIGN_IDENTITY to a "Developer ID Application: ..." string
-#     to sign with a real certificate (still requires notarization afterward to
-#     clear Gatekeeper on downloaded copies).
-#   - Defaults to ad-hoc signing ("-"), which is required for arm64 binaries to
-#     run and avoids the "app is damaged" error, but does NOT remove the
-#     com.apple.quarantine flag applied to downloads.
+#     to sign with a real certificate. In that case we also attach the
+#     entitlements below (disable-library-validation) so the hardened-runtime
+#     process can still load the bundled dylibs. Notarize + staple afterward to
+#     clear Gatekeeper on downloaded copies.
 if sys.platform == "darwin":
-    codesign_identity = os.environ.get("MEROPY_CODESIGN_IDENTITY", "-")
-    entitlements_file = os.environ.get("MEROPY_ENTITLEMENTS") or None
+    codesign_identity = os.environ.get("MEROPY_CODESIGN_IDENTITY") or None
+    default_entitlements = os.path.join(REPO_ROOT, "assets", "meropy.entitlements")
+    entitlements_file = os.environ.get("MEROPY_ENTITLEMENTS") or (
+        default_entitlements if codesign_identity else None
+    )
 else:
     codesign_identity = None
     entitlements_file = None

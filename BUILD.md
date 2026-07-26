@@ -149,6 +149,32 @@ onefile = False
 then rebuild. This produces `dist/meroPy/` (a directory of files) with a
 faster launch time, at the cost of a less "single-file" distribution.
 
+## macOS: "Failed to load Python shared library ... different Team IDs"
+
+If the built app crashes at launch with a message like:
+
+```
+Failed to load Python shared library '.../libpython3.11.dylib':
+dlopen(...): ... not valid for use in process: mapping process and
+mapped file (non-platform) have different Team IDs
+```
+
+the outer executable was signed with **library validation** enabled while the
+bundled `libpython` (and other dylibs) are ad-hoc signed. A library-validated
+process refuses to load libraries that aren't signed by the same identity.
+
+Do **not** force ad-hoc re-signing in `meropy.spec` (`codesign_identity="-"`) —
+that is what turns library validation on. Leaving `codesign_identity=None` (the
+default) keeps the linker's plain ad-hoc signatures, which load fine. If you
+sign with a real **Developer ID** (via `MEROPY_CODESIGN_IDENTITY`), the build
+automatically attaches `assets/meropy.entitlements`, which sets
+`com.apple.security.cs.disable-library-validation` so the hardened-runtime
+process can still load the bundled libraries. Rebuild after any signing change:
+
+```bash
+pyinstaller meropy.spec --noconfirm
+```
+
 ## Noise you can ignore during the build
 
 Even in a clean environment, PyInstaller's `collect_all("plotly")` probes

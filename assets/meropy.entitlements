@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!--
+    meroPy is packaged with PyInstaller. The bundled libpython and other
+    dylibs are ad-hoc signed (their own CDHash, no Team ID). Under the
+    hardened runtime, library validation would reject them because they are
+    not signed by the same identity as the outer executable, producing:
+
+        "code signature ... not valid for use in process: mapping process
+         and mapped file (non-platform) have different Team IDs"
+
+    Disabling library validation lets the signed process load those bundled
+    libraries. This entitlement is required to notarize a onefile build and
+    have it launch on other machines.
+  -->
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+</dict>
+</plist>
