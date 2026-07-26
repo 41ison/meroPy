@@ -36,6 +36,20 @@ else:
     # icons from the .desktop file / PNG instead (see BUILD.md).
     icon_file = None
 
+# Code signing (macOS only).
+#   - Set MEROPY_CODESIGN_IDENTITY to a "Developer ID Application: ..." string
+#     to sign with a real certificate (still requires notarization afterward to
+#     clear Gatekeeper on downloaded copies).
+#   - Defaults to ad-hoc signing ("-"), which is required for arm64 binaries to
+#     run and avoids the "app is damaged" error, but does NOT remove the
+#     com.apple.quarantine flag applied to downloads.
+if sys.platform == "darwin":
+    codesign_identity = os.environ.get("MEROPY_CODESIGN_IDENTITY", "-")
+    entitlements_file = os.environ.get("MEROPY_ENTITLEMENTS") or None
+else:
+    codesign_identity = None
+    entitlements_file = None
+
 plotly_datas, plotly_binaries, plotly_hiddenimports = collect_all("plotly")
 
 datas = [
@@ -113,8 +127,8 @@ if onefile:
         disable_windowed_traceback=False,
         argv_emulation=False,
         target_arch=None,
-        codesign_identity=None,
-        entitlements_file=None,
+        codesign_identity=codesign_identity,
+        entitlements_file=entitlements_file,
         icon=icon_file,
     )
 else:
@@ -132,8 +146,8 @@ else:
         disable_windowed_traceback=False,
         argv_emulation=False,
         target_arch=None,
-        codesign_identity=None,
-        entitlements_file=None,
+        codesign_identity=codesign_identity,
+        entitlements_file=entitlements_file,
         icon=icon_file,
     )
     coll = COLLECT(

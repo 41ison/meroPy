@@ -277,7 +277,32 @@ class MeropyGUI(tk.Tk):
             "Full-confidence observation count\n"
             f"{FULL_CONFIDENCE_INFO}"
         )
-        messagebox.showinfo("meroPy — Parameter help", message)
+
+        dialog = tk.Toplevel(self)
+        dialog.title("meroPy — Parameter help")
+        dialog.transient(self)
+
+        width = 600
+        height = dialog.winfo_screenheight() // 2
+        self.update_idletasks()
+        x = self.winfo_rootx() + (self.winfo_width() - width) // 2
+        y = self.winfo_rooty() + (self.winfo_height() - height) // 2
+        dialog.geometry(f"{width}x{height}+{max(x, 0)}+{max(y, 0)}")
+        dialog.minsize(400, 300)
+        dialog.resizable(True, True)
+
+        text_frame = ttk.Frame(dialog)
+        text_frame.pack(fill="both", expand=True, padx=8, pady=8)
+        text = tk.Text(text_frame, wrap="word")
+        scrollbar = ttk.Scrollbar(text_frame, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=scrollbar.set)
+        text.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        text.insert("1.0", message)
+        text.configure(state="disabled")
+
+        ttk.Button(dialog, text="Close", command=dialog.destroy).pack(pady=(0, 8))
 
     def _reset_full_confidence(self):
         self.full_confidence_var.set(1000)
