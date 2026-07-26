@@ -1,11 +1,9 @@
 # Building meroPy as a desktop app
 
-meroPy ships as a Tkinter GUI (`meropy_gui.py`) packaged with PyInstaller
-into a single double-click executable per OS. No Conda/Python is required
-on the end-user machine — the parsed MEROPS cache (`merops_data.pkl`, ~1.6 MB)
-is bundled so the app runs fully offline.
+We provide a Tkinter GUI (`meropy_gui.py`) packaged with PyInstaller
+into a single double-click executable. To use the Build and use the GUI, you will need [Python3](https://www.python.org) installed in your machine. [Conda](https://anaconda.org/channels/anaconda/packages/conda/overview) is optional.
 
-## The GUI for meroPy
+## The GUI for meroPy look like this
 
 <p align="center">
 <img src="https://github.com/41ison/meroPy/blob/main/figures/Screenshot_meropyGUI.png", width="700">
@@ -13,32 +11,21 @@ is bundled so the app runs fully offline.
 
 ---
 
-## Prerequisites
+## Steps to build and use the meroPy app after downloading/cloning the repo
 
-Steps to build and use the meroPy app after downloading/cloning the repo:
+### Using Conda for managing the virtual environments (venv)
 
-1. Open your terminal and create a dedicated environment for meroPy as follows:
+> [!NOTE]
+> The advantage is the full control of the containerized Python and libraries versions.
+
+1. Open your Conda terminal and create a dedicated environment for meroPy as follows:
 ```bash
-# If you use Conda terminal
 conda create --name meropy python=3.11
-
-# If you don't use Conda
-python -m venv meropy python=3.11
 ```
 
 2. Activate the meropy environment:
 ```bash
-# If you use Conda terminal
 conda activate meroPy
-
-# If you don't use Conda (macOS / Linux)
-source meropy/bin/activate
-
-# If you don't use Conda (Windows - Command Prompt)
-meropy\Scripts\activate
-
-# If you don't use Conda (Windows - PowerShell)
-.\meropy\Scripts\Activate.ps1 
 ```
 
 Once activated, you will see (meropy) appear at the beginning of your terminal prompt.
@@ -56,6 +43,38 @@ pip install -r requirements.txt
 5. Build the meroPy app:
 ```bash
 pyinstaller meropy.spec --noconfirm
+```
+
+### If you don't use Conda
+
+> [!NOTE]
+> If you don't use Conda and have installed the updated release of Python, you will need UV to install a downgraded version of Python in an virtual enviroment. Otherwise, you can install the specific Python version, that is 3.11.
+
+1. Install uv
+```bash
+# for MacOS via homebrew - Open terminal and run:
+brew install uv
+
+# for Windows via PowerShell - Open PowerShell and run:
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+
+# for Windows via Windows Package Manager - Open PowerShell and run:
+winget install --id=astral-sh.uv
+```
+
+2. Run the following to instruct uv to automatically download Python 3.11 if you don't already have it and create a folder named meropy.
+```bash
+uv venv meropy --python 3.11
+```
+
+3. Install the requirements. No need to activate the venv. Replace the `path/to/requirements.txt` for your local path to the `meroPy-main/requirements.txt` file.
+```bash
+uv pip install -p meropy -r path/to/requirements.txt
+```
+
+4. Build the meroPy app. Replace the `path/to/meropy.spec` for your local path to the `meroPy-main/meropy.spec` file:
+```bash
+uv run -p meropy pyinstaller path/to/meropy.spec --noconfirm
 ```
 
 The executable appears under `dist/` folder:
