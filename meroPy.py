@@ -23,9 +23,6 @@ import contextlib
 from collections import defaultdict
 import io
 import numpy as np
-
-# Force a non-interactive backend before pyplot is imported so the pipeline
-# never tries to open a window (required for the frozen GUI/PyInstaller build).
 import matplotlib
 
 matplotlib.use("Agg")
@@ -1247,13 +1244,6 @@ class MeropsAnalyzer:
         fig.write_html(html_file)
         print(f"✓ Hierarchical Sankey saved: {html_file}")
 
-        try:
-            png_file = f"{output_prefix}_diagram.png"
-            fig.write_image(png_file, width=2200, height=1300, scale=3)
-            print(f"✓ High-res PNG saved: {png_file} (300 DPI)")
-        except Exception as e:
-            print(f"⚠ Could not save PNG: {e}")
-
         data_file = f"{output_prefix}_data.tsv"
         sankey_data = []
 
@@ -1394,12 +1384,6 @@ class MeropsAnalyzer:
         )
 
         fig.write_html(f"{output_prefix}_diagram.html")
-        try:
-            fig.write_image(
-                f"{output_prefix}_diagram.png", width=1700, height=900, scale=3
-            )
-        except Exception as e:
-            print(f"⚠ Could not save PNG: {e}")
 
         print(f"✓ Simple catalytic Sankey saved")
         return fig
@@ -2206,9 +2190,18 @@ class MeropsAnalyzer:
         print(f"  └─ Data: plot_data/catalytic_type_by_sample_data.tsv")
 
     def generate_hierarchical_summary_report(
-        self, df: pd.DataFrame, frequency_df: pd.DataFrame = None
+        self,
+        df: pd.DataFrame,
+        frequency_df: pd.DataFrame = None,
+        parameters: dict = None,
     ) -> str:
-        """Generate summary report with hierarchical catalytic type information"""
+        """Generate summary report with hierarchical catalytic type information
+
+        ``parameters`` is an optional dict of the user-selected run parameters
+        (input file, termini, top-N settings, full-confidence N, MEROPS data
+        source). When provided, they are written into a RUN PARAMETERS section
+        so the report is self-documenting and the run is reproducible.
+        """
         report = []
         report.append("=" * 60)
         report.append("MEROPS Proteomics Analysis - Hierarchical Summary")
@@ -2216,6 +2209,38 @@ class MeropsAnalyzer:
         report.append("                 M (Metallo), T (Threonine)")
         report.append("All others (G, N, P, U) classified as Unknown")
         report.append("=" * 60)
+
+        if parameters:
+            termini_labels = {
+                "both": "Both N- and C-terminal",
+                "N": "N-terminal only",
+                "C": "C-terminal only",
+            }
+            report.append("\n" + "-" * 60)
+            report.append("RUN PARAMETERS (for reproducibility):")
+            report.append("-" * 60)
+            if parameters.get("timestamp"):
+                report.append(f"Analysis run: {parameters['timestamp']}")
+            if parameters.get("input_file"):
+                report.append(f"Input file: {parameters['input_file']}")
+            termini = parameters.get("termini")
+            if termini is not None:
+                report.append(
+                    f"Termini analyzed: {termini_labels.get(termini, termini)}"
+                )
+            if parameters.get("top_families") is not None:
+                report.append(
+                    f"Top families per catalytic type: {parameters['top_families']}"
+                )
+            if parameters.get("top_substrates") is not None:
+                report.append(f"Top substrates: {parameters['top_substrates']}")
+            if parameters.get("full_confidence_n") is not None:
+                report.append(
+                    f"Full-confidence observation count: {parameters['full_confidence_n']}"
+                )
+            if parameters.get("merops_source"):
+                report.append(f"MEROPS data source: {parameters['merops_source']}")
+
         report.append(f"\nTotal cleavages analyzed: {len(df)}")
         report.append(f"Sample groups: {df['sample_group'].nunique()}")
         report.append(f"Catalytic types identified: {df['catalytic_type'].nunique()}")
@@ -2652,7 +2677,25 @@ def _run_analysis_impl(
     print(f"✓ {family_summary_file}")
 
     report_file = output_dir / "analysis_report.txt"
-    report = analyzer.generate_hierarchical_summary_report(df_final, frequency_df)
+    merops_status = merops_cache_status()
+    if merops_status["exists"]:
+        merops_source = f"{merops_status['source']} cache ({merops_status['path']})"
+        if merops_status["mtime"]:
+            merops_source += f", updated {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(merops_status['mtime']))}"
+    else:
+        merops_source = "downloaded live / built-in fallback (no local cache found)"
+    run_parameters = {
+        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S %Z"),
+        "input_file": str(input_file),
+        "termini": termini,
+        "top_families": top_families,
+        "top_substrates": top_substrates,
+        "full_confidence_n": full_confidence_n,
+        "merops_source": merops_source,
+    }
+    report = analyzer.generate_hierarchical_summary_report(
+        df_final, frequency_df, parameters=run_parameters
+    )
     with open(report_file, "w") as f:
         f.write(report)
     print(f"✓ {report_file}")
@@ -2668,7 +2711,6 @@ def _run_analysis_impl(
     print(f"\nAll results saved to: {output_dir.absolute()}")
     print("\nGenerated files:")
     print("  📊 hierarchical_sankey_diagram.html - 4-level hierarchical Sankey")
-    print("  📊 hierarchical_sankey_diagram.png - High-res PNG (300 DPI)")
     print("  📊 catalytic_type_sankey_diagram.html - Simplified 2-level Sankey")
     print("  📊 chord_diagrams/ - Chord diagrams per sample group")
     print("  📊 summary_statistics/ - Statistical plots including:")
@@ -2693,6 +2735,11 @@ def _run_analysis_impl(
 
 if __name__ == "__main__":
     import argparse
+    import multiprocessing
+
+    # See meropy_gui.py: prevents a spawned child process from re-running the
+    # frozen executable's entry point in packaged builds.
+    multiprocessing.freeze_support()
 
     parser = argparse.ArgumentParser(
         description="MeroPy - MEROPS Proteomics Analysis Tool v2.2\nFiltered Catalytic Type Analysis with Data Export",

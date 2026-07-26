@@ -36,27 +36,20 @@ else:
     # icons from the .desktop file / PNG instead (see BUILD.md).
     icon_file = None
 
-# kaleido bundles a Chromium helper binary + data files that PyInstaller's
-# static analysis frequently misses; collect_all is the reliable fix.
-kaleido_datas, kaleido_binaries, kaleido_hiddenimports = collect_all("kaleido")
 plotly_datas, plotly_binaries, plotly_hiddenimports = collect_all("plotly")
 
 datas = [
     ("merops_data.pkl", "."),
     ("assets/icon", "assets/icon"),  # bundled for the Tk window/taskbar icon
-] + kaleido_datas + plotly_datas
+] + plotly_datas
 
-binaries = kaleido_binaries + plotly_binaries
+binaries = plotly_binaries
 
-hiddenimports = (
-    kaleido_hiddenimports
-    + plotly_hiddenimports
-    + [
-        "PIL",
-        "openpyxl",
-        "bs4",
-    ]
-)
+hiddenimports = plotly_hiddenimports + [
+    "PIL",
+    "openpyxl",
+    "bs4",
+]
 
 # Explicitly excluded so that, even if the build environment happens to
 # have these installed (e.g. a shared/general-purpose env rather than a

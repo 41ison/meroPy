@@ -9,6 +9,7 @@ Author: Alison FA Chaves
 """
 
 import datetime
+import multiprocessing
 import os
 import queue
 import subprocess
@@ -464,4 +465,8 @@ def main():
 
 
 if __name__ == "__main__":
+    # Guard against the "spawn" start method (default on macOS/Windows)
+    # re-executing the frozen bootloader and popping duplicate GUI windows
+    # whenever a dependency launches a child process. Must run before main().
+    multiprocessing.freeze_support()
     main()
