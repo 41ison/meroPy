@@ -6,14 +6,14 @@
 <img src="https://github.com/41ison/meroPy/blob/main/assets/icon/icon_master.png", width="100">
 </p>
 
-meroPy is a proteomics tool written in Python for extracting protease specificities from the MEROPS database and combining them with proteomics cleavage inputs to generate comprehensive Sankey networks, catalytic-specific analyses, and chord diagrams. The purpose is to provide you with intuitive visualizations related to protease activity and specificity. Every single result can be audited. If you want to run meroPy using a Graphical User Interface (GUI), check the [BUILD.md](https://github.com/41ison/meroPy/blob/main/BUILD.md) documentation.
+meroPy is a proteomics tool written in Python for extracting protease specificities from the [MEROPS database](https://www.ebi.ac.uk/merops/) and combining them with proteomics cleavage inputs to generate comprehensive Sankey networks, catalytic-specific analyses, and chord diagrams. The purpose is to provide you with intuitive visualizations related to protease activity and specificity. Every single result can be audited. If you want to run meroPy using a Graphical User Interface (GUI), check the [BUILD.md](https://github.com/41ison/meroPy/blob/main/BUILD.md) documentation.
 
 ## Prerequisites
 
 It is highly recommended to create a virtual environment before installing the dependencies. You can do so by using the following commands in your python console:
 
 ```python
-conda create --name meroPy python=3.12.4
+conda create --name meroPy python=3.11
 conda activate meroPy
 ```
 
@@ -153,9 +153,13 @@ Warning: Could not load MEROPS data. Using built-in knowledge...
 
 ------------------------------------------------------------------------
 
-## References
+## References you may want to read
 
-### MEROPS database
+> Rawlings ND, Morton FR, Barrett AJ. MEROPS: the peptidase database. Nucleic Acids Res. 2006;1;34(Database issue):D270-2. doi: 10.1093/nar/gkj089.
+> Rawlings ND, Barrett AJ, Bateman A. MEROPS: the database of proteolytic enzymes, their substrates and inhibitors. Nucleic Acids Res. 2012 Jan;40(Database issue):D343-50. doi: 10.1093/nar/gkr987.
+> Schilling O, auf dem Keller U, Overall CM. Factor Xa subsite mapping by proteome-derived peptide libraries improved using WebPICS, a resource for proteomic identification of cleavage sites. Biol Chem. 2011;392(11):1031-7. doi: 10.1515/BC.2011.158.
+> Lange PF, Overall CM. TopFIND, a knowledgebase linking protein termini with function. Nat Methods. 2011;7;8(9):703-4. doi: 10.1038/nmeth.1669.
+> Kalogeropoulos K, Moldt Haack A, Madzharova E, Di Lorenzo A, Hanna R, Schoof EM, Auf dem Keller U. CLIPPER 2.0: Peptide-Level Annotation and Data Analysis for Positional Proteomics. Mol Cell Proteomics. 2024;23(6):100781. doi: 10.1016/j.mcpro.2024.100781.
+> Cosenza-Contreras M, Seredynska A, Vogele D, Pinter N, Brombacher E, Cueto RF, Dinh TJ, Bernhard P, Rogg M, Liu J, Willems P, Stael S, Huesgen PF, Kuehn EW, Kreutz C, Schell C, Schilling O. TermineR: Extracting information on endogenous proteolytic processing from shotgun proteomics data. Proteomics. 2024;24(19):e2300491. doi: 10.1002/pmic.202300491.
+> Fortelny N, Yang S, Pavlidis P, Lange PF, Overall CM. Proteome TopFIND 3.0 with TopFINDer and PathFINDer: database and analysis tools for the association of protein termini to pre- and post-translational events. Nucleic Acids Res. 2015;43(Database issue):D290-7. doi: 10.1093/nar/gku1012.
 
--   Website: https://www.ebi.ac.uk/merops/
--   Citation: Rawlings ND, et al. (2018) The MEROPS database of proteolytic enzymes. Nucleic Acids Research.
