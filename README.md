@@ -22,7 +22,7 @@ Now that you have activated the virtual environment, you can install the require
 
 ```bash
 pip install pandas plotly requests beautifulsoup4 openpyxl
-pip install kaleido matplotlib seaborn numpy
+pip install matplotlib seaborn numpy
 ```
 
 ## Input format

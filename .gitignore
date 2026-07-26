@@ -14,6 +14,7 @@ output_testGUI/
 
 # Files to ignore
 meroPy_pseudocode.md
+WEBAPP_RECOMMENDATIONS.md
 .DS_Store
 .Rhistory
 merops_data.pkl

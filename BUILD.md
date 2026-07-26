@@ -151,16 +151,4 @@ checking for — not a build failure. Confirm the build actually completed
 (`dist/meroPy` exists) and smoke-test the binary directly before worrying
 about these messages.
 
-## Known packaging risk: kaleido
 
-Kaleido bundles a Chromium helper binary used for static PNG export from
-Plotly figures. PyInstaller's static import analysis frequently misses its
-data files, which is why `meropy.spec` explicitly uses
-`collect_all("kaleido")`. If PNG export still fails in a frozen build:
-
-- Confirm `dist/meroPy/_internal/kaleido` (onedir) or the temp extraction
-  dir (onefile, visible with `console=True` for debugging) contains
-  Kaleido's `executable/` subfolder.
-- As a fallback, the app degrades gracefully: a failed `write_image` call
-  logs a warning and the run continues, so a Sankey diagram is always
-  available at least as HTML.
