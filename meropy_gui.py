@@ -62,6 +62,44 @@ FULL_CONFIDENCE_INFO = (
     "- N = 1000 -> 3/3 = 1.0"
 )
 
+SCORING_SYSTEM_INFO = (
+    "Selects how a protease is assigned to each detected cleavage. The "
+    'termini setting ("Both", "N-terminal", "C-terminal") applies to '
+    "both systems and stays mandatory.\n\n"
+    "meroPy (default)\n"
+    "Frequency-based scoring that assigns a protease FAMILY (e.g. S01) "
+    "to each cleavage. For every family it compares the observed "
+    "P4-P4' motif to the MEROPS residue frequencies at each position "
+    "(P1 and P1' weighted most), damps sparse families with the "
+    "full-confidence weight above, and assigns the highest-scoring "
+    "family. Every cleavage receives a family.\n\n"
+    "Samorodnitsky (adapted)\n"
+    "A z-score method adapted from Samorodnitsky et al. 2024 "
+    "(doi:10.1186/s12931-024-02933-9) that assigns a SPECIFIC protease "
+    "(the full MEROPS peptidase code, e.g. S01.072) rather than a "
+    "family. For each specific protease and motif position it computes "
+    "z = (x - mu) / sigma, where x is the number of MEROPS substrates "
+    "with the observed amino acid at that position and mu / sigma are "
+    "the mean and standard deviation of the per-amino-acid substrate "
+    "counts at that position. A cleavage's z-score for a protease is "
+    "the sum of these per-position z-scores; each cleavage is assigned "
+    "to the protease with the highest z-score (its most likely "
+    "origin).\n\n"
+    "How it differs from the original method: the paper gates "
+    "assignment on a per-protease outlier test (a cleavage is assigned "
+    "to a protease only if its z-score exceeds Q3 + 1.5 x IQR of that "
+    "protease's z-scores), producing a many-to-many map suited to "
+    "complex protease mixtures. In testing, that gate over-claimed and "
+    "failed to isolate the responsible protease, so this adapted "
+    "version instead assigns each cleavage to its single best-matching "
+    "protease and keeps the Q3 + 1.5 x IQR outlier test only as a "
+    'confidence flag ("assignment_is_outlier") in the results table. '
+    "The full-confidence observation count does not apply to this "
+    "system and is disabled when it is selected.\n\n"
+    'Requires the raw MEROPS substrate file; use "Update MEROPS '
+    'data" if prompted.'
+)
+
 
 class MeropyGUI(tk.Tk):
     def __init__(self):
@@ -149,9 +187,28 @@ class MeropyGUI(tk.Tk):
             ts_frame, from_=1, to=999, textvariable=self.top_substrates_var, width=8
         ).pack(side="left")
 
-        ttk.Label(form, text="Termini to analyze:").grid(row=4, column=0, sticky="w")
+        ttk.Label(form, text="Scoring system:").grid(row=4, column=0, sticky="w")
+        scoring_frame = ttk.Frame(form)
+        scoring_frame.grid(row=4, column=1, sticky="w")
+        self.scoring_var = tk.StringVar(value="meropy")
+        ttk.Radiobutton(
+            scoring_frame,
+            text="meroPy",
+            variable=self.scoring_var,
+            value="meropy",
+            command=self._on_scoring_change,
+        ).pack(side="left")
+        ttk.Radiobutton(
+            scoring_frame,
+            text="Samorodnitsky",
+            variable=self.scoring_var,
+            value="samorodnitsky",
+            command=self._on_scoring_change,
+        ).pack(side="left")
+
+        ttk.Label(form, text="Termini to analyze:").grid(row=5, column=0, sticky="w")
         termini_frame = ttk.Frame(form)
-        termini_frame.grid(row=4, column=1, sticky="w")
+        termini_frame.grid(row=5, column=1, sticky="w")
         self.termini_var = tk.StringVar(value="both")
         ttk.Radiobutton(
             termini_frame, text="Both", variable=self.termini_var, value="both"
@@ -163,27 +220,30 @@ class MeropyGUI(tk.Tk):
             termini_frame, text="C-terminal", variable=self.termini_var, value="C"
         ).pack(side="left")
 
-        ttk.Label(form, text="Full-confidence observation count:").grid(
-            row=5, column=0, sticky="w"
+        self.full_confidence_label = ttk.Label(
+            form, text="Full-confidence observation count:"
         )
+        self.full_confidence_label.grid(row=6, column=0, sticky="w")
         fc_frame = ttk.Frame(form)
-        fc_frame.grid(row=5, column=1, sticky="w")
+        fc_frame.grid(row=6, column=1, sticky="w")
         self.full_confidence_var = tk.IntVar(value=1000)
-        ttk.Spinbox(
+        self.full_confidence_spin = ttk.Spinbox(
             fc_frame,
             from_=1,
             to=100000,
             increment=100,
             textvariable=self.full_confidence_var,
             width=10,
-        ).pack(side="left")
+        )
+        self.full_confidence_spin.pack(side="left")
         ttk.Label(fc_frame, text="(Recommended: 1000)").pack(side="left", padx=(6, 6))
-        ttk.Button(
+        self.full_confidence_reset_btn = ttk.Button(
             fc_frame, text="Reset", command=self._reset_full_confidence, width=6
-        ).pack(side="left")
+        )
+        self.full_confidence_reset_btn.pack(side="left")
 
         merops_frame = ttk.Frame(form)
-        merops_frame.grid(row=6, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        merops_frame.grid(row=7, column=0, columnspan=3, sticky="ew", pady=(8, 0))
         ttk.Label(merops_frame, text="MEROPS data:").pack(side="left")
         self.merops_status_var = tk.StringVar(value="")
         ttk.Label(merops_frame, textvariable=self.merops_status_var).pack(
@@ -196,6 +256,9 @@ class MeropyGUI(tk.Tk):
         )
         self.update_merops_button.pack(side="left")
         self._refresh_merops_status()
+
+        # Set the initial enabled/disabled state of the meroPy-only controls.
+        self._on_scoring_change()
 
         controls = ttk.Frame(self)
         controls.pack(fill="x", **pad)
@@ -236,6 +299,19 @@ class MeropyGUI(tk.Tk):
             fill="x", padx=8, pady=(0, 6)
         )
 
+    def _on_scoring_change(self):
+        """Enable meroPy-score-only controls only when meroPy scoring is chosen.
+
+        The full-confidence observation count applies solely to the meroPy
+        frequency-based weighting; it has no effect on the Samorodnitsky
+        z-score + IQR method, so those widgets are disabled in that mode.
+        Termini selection stays enabled for both systems.
+        """
+        state = "normal" if self.scoring_var.get() == "meropy" else "disabled"
+        self.full_confidence_label.configure(state=state)
+        self.full_confidence_spin.configure(state=state)
+        self.full_confidence_reset_btn.configure(state=state)
+
     # ========================= File dialogs =========================
     def _browse_input(self):
         path = filedialog.askopenfilename(
@@ -268,6 +344,9 @@ class MeropyGUI(tk.Tk):
     def _show_help(self):
         """Show a single dialog explaining all parameter fields."""
         message = (
+            "Scoring system\n"
+            f"{SCORING_SYSTEM_INFO}\n\n"
+            "----------------------------------------\n\n"
             "Top N families per catalytic type\n"
             f"{TOP_FAMILIES_INFO}\n\n"
             "----------------------------------------\n\n"
@@ -365,6 +444,7 @@ class MeropyGUI(tk.Tk):
             )
             return
         termini = self.termini_var.get()
+        scoring_system = self.scoring_var.get()
         try:
             full_confidence_n = int(self.full_confidence_var.get())
             if full_confidence_n <= 0:
@@ -391,6 +471,7 @@ class MeropyGUI(tk.Tk):
                 top_substrates,
                 termini,
                 full_confidence_n,
+                scoring_system,
             ),
             daemon=True,
         )
@@ -404,6 +485,7 @@ class MeropyGUI(tk.Tk):
         top_substrates,
         termini,
         full_confidence_n,
+        scoring_system,
     ):
         try:
             meroPy.run_analysis(
@@ -413,6 +495,7 @@ class MeropyGUI(tk.Tk):
                 top_substrates=top_substrates,
                 termini=termini,
                 full_confidence_n=full_confidence_n,
+                scoring_system=scoring_system,
                 log=self.log_queue.put,
             )
             self.log_queue.put(("__DONE__", output_dir))

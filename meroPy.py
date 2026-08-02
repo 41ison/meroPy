@@ -20,7 +20,7 @@ import sys
 import pickle
 import time
 import contextlib
-from collections import defaultdict
+from collections import Counter, defaultdict
 import io
 import numpy as np
 import matplotlib
@@ -111,6 +111,12 @@ class MeropsAnalyzer:
         self.substrate_cleavages = None
         self.use_local_data = use_local_data
         self.termini = "both"
+
+        # Which scoring system to use when assigning proteases to cleavages.
+        #   "meropy"        -> the built-in frequency-based scoring (unchanged)
+        #   "samorodnitsky" -> the z-score + IQR-outlier method of
+        #                      Samorodnitsky et al. 2024 (doi:10.1186/s12931-024-02933-9)
+        self.scoring_system = "meropy"
 
         # Number of observed cleavage sites at which a protease family reaches
         # "full confidence" (weight = 1.0) in calculate_family_weight().
@@ -897,10 +903,266 @@ class MeropsAnalyzer:
 
         return cleavage_df, frequency_df
 
+    def _load_protease_specificity(self) -> Dict[str, Dict[str, List[str]]]:
+        """
+        Load MEROPS substrate specificity keyed by *specific protease* (the full
+        MEROPS peptidase identifier, e.g. ``S01.131``) rather than by family.
+
+        The meroPy scoring collapses peptidases to their family (``S01``); the
+        Samorodnitsky et al. (2024) method instead assigns individual proteases
+        to substrates, so it needs this finer-grained table. The raw substrate
+        file is parsed once and the result cached on the instance and to
+        ``merops_protease_data.pkl`` (alongside the family cache).
+        """
+        if getattr(self, "protease_specificity_data", None):
+            return self.protease_specificity_data
+
+        positions = [
+            "P4",
+            "P3",
+            "P2",
+            "P1",
+            "P1_prime",
+            "P2_prime",
+            "P3_prime",
+            "P4_prime",
+        ]
+        local_files = [
+            "merops_substrate_search.txt",
+            "Substrate_search.txt",
+            "merops_cleavages.txt",
+        ]
+        app_cache = str(get_app_data_dir() / "merops_protease_data.pkl")
+        source_path = next((p for p in local_files if os.path.exists(p)), None)
+
+        # Use the pickle if present and at least as new as the raw source.
+        if os.path.exists(app_cache) and (
+            source_path is None
+            or os.path.getmtime(app_cache) >= os.path.getmtime(source_path)
+        ):
+            try:
+                with open(app_cache, "rb") as f:
+                    self.protease_specificity_data = pickle.load(f)
+                print(
+                    f"Loaded protease-level specificity for "
+                    f"{len(self.protease_specificity_data)} proteases (cache)"
+                )
+                return self.protease_specificity_data
+            except Exception as e:
+                print(f"⚠ Could not read protease cache: {e}")
+
+        if source_path is None:
+            raise FileNotFoundError(
+                "Samorodnitsky scoring needs the raw MEROPS substrate file "
+                "(merops_substrate_search.txt). Use 'Update MEROPS data' to "
+                "download it, then re-run."
+            )
+
+        print(f"Parsing protease-level MEROPS specificity from {source_path}...")
+        specificity = defaultdict(lambda: {pos: [] for pos in positions})
+        with open(source_path, "r", encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                parts = line.split("\t")
+                if len(parts) < 12:
+                    continue
+                protease = parts[1].strip().strip("'")
+                if protease.startswith("CLE_"):
+                    protease = protease[4:]
+                if not protease or protease in ("-", "NULL"):
+                    continue
+                for i, pos in enumerate(positions):
+                    aa = self.convert_aa_3to1(parts[4 + i].strip().strip("'"))
+                    if aa:
+                        specificity[protease][pos].append(aa)
+
+        self.protease_specificity_data = {
+            protease: posmap
+            for protease, posmap in specificity.items()
+            if any(len(aas) > 0 for aas in posmap.values())
+        }
+        print(
+            f"✓ Parsed specificity for "
+            f"{len(self.protease_specificity_data)} specific proteases"
+        )
+        try:
+            with open(app_cache, "wb") as f:
+                pickle.dump(self.protease_specificity_data, f)
+        except Exception as e:
+            print(f"⚠ Could not save protease cache: {e}")
+
+        return self.protease_specificity_data
+
+    def _annotate_with_protease_families_samorodnitsky(
+        self, df: pd.DataFrame
+    ) -> pd.DataFrame:
+        """
+        Assign a *specific protease* to each cleavage using the Samorodnitsky
+        et al. (2024) z-score + IQR-outlier method (doi:10.1186/s12931-024-02933-9).
+
+        Unlike the meroPy scoring (which reports a protease *family*), this
+        method follows the manuscript by assigning individual MEROPS peptidases
+        (e.g. ``S01.131``) to substrates:
+
+        1. For every specific protease and cleavage position, tabulate how many
+           MEROPS substrates carry each amino acid; ``mu``/``sigma`` are the mean
+           and standard deviation of those per-amino-acid substrate counts.
+        2. A cleavage's z-score for a protease is the sum over its motif
+           positions of ``z = (x - mu) / sigma``, where ``x`` is the substrate
+           count for the observed residue.
+        3. Each cleavage is assigned to the specific protease with the highest
+           z-score -- its most likely origin ("a higher z-score implied a higher
+           likelihood that the protease cleaved a protein"). The per-protease
+           outlier threshold ``Q3 + 1.5 * IQR`` (over that protease's z-scores
+           across all cleavages) is retained as a confidence indicator in the
+           boolean ``assignment_is_outlier`` column.
+
+        The assigned peptidase code is stored in both ``protease`` and
+        ``protease_family`` (so the catalytic-type mapping and visualisations
+        keep working); ``prediction_confidence`` holds the (unbounded) z-score.
+        A cleavage is "Unknown" only if no protease yields a usable z-score.
+
+        Note: the manuscript gates assignment on the per-protease outlier test
+        (a many-to-many protease->substrate map suited to complex mixtures). For
+        a per-cleavage single-protease label -- and for datasets dominated by a
+        single specificity, such as a PICS library with one test protease --
+        best-match (argmax z) is used instead, since there the true protease's
+        matching cuts are the bulk of its distribution rather than an outlier
+        tail.
+        """
+        print(
+            "\nAnnotating with specific proteases "
+            "(Samorodnitsky z-score + IQR outlier)..."
+        )
+        specificity = self._load_protease_specificity()
+
+        # Per-(protease, position) count statistics: counts, mean, std.
+        stats: Dict[str, Dict[str, Tuple]] = {}
+        for protease, posmap in specificity.items():
+            pstats = {}
+            for pos, aas in posmap.items():
+                if not aas:
+                    continue
+                counts = Counter(aas)
+                values = list(counts.values())
+                if len(values) < 2:
+                    continue
+                sigma = float(np.std(values))
+                if sigma == 0:
+                    continue
+                pstats[pos] = (counts, float(np.mean(values)), sigma)
+            if pstats:
+                stats[protease] = pstats
+
+        proteases = list(stats.keys())
+        print(f"  Scoring against {len(proteases)} specific proteases...")
+
+        motifs = [
+            {
+                "P4": row.get("P4", "X"),
+                "P3": row.get("P3", "X"),
+                "P2": row.get("P2", "X"),
+                "P1": row.get("P1", "X"),
+                "P1_prime": row.get("P1_prime", "X"),
+                "P2_prime": row.get("P2_prime", "X"),
+                "P3_prime": row.get("P3_prime", "X"),
+                "P4_prime": row.get("P4_prime", "X"),
+            }
+            for _, row in df.iterrows()
+        ]
+        n = len(motifs)
+
+        # z_scores[protease] is a list aligned with df rows (None if undefined).
+        z_scores: Dict[str, List] = {}
+        for protease in proteases:
+            pstats = stats[protease]
+            column = [None] * n
+            for i, motif in enumerate(motifs):
+                total = 0.0
+                valid = 0
+                for pos, aa in motif.items():
+                    if aa == "X":
+                        continue
+                    ps = pstats.get(pos)
+                    if ps is None:
+                        continue
+                    counts, mu, sigma = ps
+                    total += (counts.get(aa, 0) - mu) / sigma
+                    valid += 1
+                if valid:
+                    column[i] = total
+            z_scores[protease] = column
+
+        # Per-protease outlier threshold (Q3 + 1.5 * IQR across all cleavages),
+        # retained as a confidence indicator for the assigned protease.
+        thresholds: Dict[str, float] = {}
+        for protease in proteases:
+            vals = [z for z in z_scores[protease] if z is not None]
+            if len(vals) < 4:
+                thresholds[protease] = None
+                continue
+            q1, q3 = np.percentile(vals, [25, 75])
+            thresholds[protease] = q3 + 1.5 * (q3 - q1)
+
+        assigned = []
+        confidence = []
+        second = []
+        second_conf = []
+        is_outlier = []
+        for i in range(n):
+            ranked = sorted(
+                (
+                    (protease, z_scores[protease][i])
+                    for protease in proteases
+                    if z_scores[protease][i] is not None
+                ),
+                key=lambda t: t[1],
+                reverse=True,
+            )
+
+            if ranked:
+                best_protease, best_z = ranked[0]
+                assigned.append(best_protease)
+                confidence.append(float(best_z))
+                thr = thresholds.get(best_protease)
+                is_outlier.append(bool(thr is not None and best_z > thr))
+                if len(ranked) > 1:
+                    second.append(ranked[1][0])
+                    second_conf.append(float(ranked[1][1]))
+                else:
+                    second.append("")
+                    second_conf.append(0.0)
+            else:
+                assigned.append("Unknown")
+                confidence.append(0.0)
+                is_outlier.append(False)
+                second.append("")
+                second_conf.append(0.0)
+
+        df["protease"] = assigned
+        df["protease_family"] = assigned
+        df["prediction_confidence"] = confidence
+        df["assignment_is_outlier"] = is_outlier
+        df["second_best_family"] = second
+        df["second_best_confidence"] = second_conf
+
+        n_assigned = sum(1 for a in assigned if a != "Unknown")
+        n_distinct = len({a for a in assigned if a != "Unknown"})
+        print(
+            f"✓ Assigned {n_assigned}/{n} cleavages to a specific protease "
+            f"({n_distinct} distinct proteases; best-match z-score)"
+        )
+
+        return df
+
     def annotate_with_protease_families(self, df: pd.DataFrame) -> pd.DataFrame:
         """
         Annotate proteomics data with predicted protease families using MEROPS data
         """
+        if getattr(self, "scoring_system", "meropy") == "samorodnitsky":
+            return self._annotate_with_protease_families_samorodnitsky(df)
+
         print("\nAnnotating with protease families...")
         protease_families = []
         confidence_scores = []
@@ -2459,6 +2721,7 @@ def run_analysis(
     top_substrates=10,
     termini="both",
     full_confidence_n=1000,
+    scoring_system="meropy",
     log=print,
 ):
     """
@@ -2471,7 +2734,12 @@ def run_analysis(
     output instead of printing to stdout.
 
     ``full_confidence_n`` sets the observation count at which a protease family
-    reaches full confidence in the weighting (recommended: 1000).
+    reaches full confidence in the weighting (recommended: 1000); it only
+    affects the ``"meropy"`` scoring system.
+
+    ``scoring_system`` selects how proteases are assigned to cleavages:
+    ``"meropy"`` (frequency-based, the default) or ``"samorodnitsky"``
+    (z-score + IQR outlier, doi:10.1186/s12931-024-02933-9).
     """
     if log is print:
         # Default case (CLI): no redirection needed, avoids the overhead
@@ -2484,6 +2752,7 @@ def run_analysis(
             top_substrates,
             termini,
             full_confidence_n,
+            scoring_system,
         )
 
     with contextlib.redirect_stdout(_LogStream(log)):
@@ -2494,6 +2763,7 @@ def run_analysis(
             top_substrates,
             termini,
             full_confidence_n,
+            scoring_system,
         )
 
 
@@ -2504,6 +2774,7 @@ def _run_analysis_impl(
     top_substrates,
     termini,
     full_confidence_n=1000,
+    scoring_system="meropy",
 ):
     output_dir = PathlibPath(output_dir_name)
     output_dir.mkdir(exist_ok=True)
@@ -2520,7 +2791,14 @@ def _run_analysis_impl(
     analyzer = MeropsAnalyzer()
     analyzer.termini = termini
     analyzer.full_confidence_n = full_confidence_n
-    print(f"✓ MEROPS data loaded (full-confidence N = {full_confidence_n})")
+    analyzer.scoring_system = scoring_system
+    if scoring_system == "samorodnitsky":
+        print("✓ MEROPS data loaded (scoring: Samorodnitsky z-score + IQR)")
+    else:
+        print(
+            f"✓ MEROPS data loaded (scoring: meroPy, "
+            f"full-confidence N = {full_confidence_n})"
+        )
 
     print(f"\nLoading data from {input_file}...")
     df = analyzer.load_proteomics_data(input_file)
