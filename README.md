@@ -8,6 +8,8 @@
 
 meroPy is a proteomics tool written in Python for extracting protease specificities from the [MEROPS database](https://www.ebi.ac.uk/merops/) and combining them with proteomics cleavage inputs to generate comprehensive Sankey networks, catalytic-specific analyses, and chord diagrams. The purpose is to provide you with intuitive visualizations related to protease activity and specificity. Every single result can be audited. If you want to run meroPy using a Graphical User Interface (GUI), check the [BUILD.md](https://github.com/41ison/meroPy/blob/main/BUILD.md) documentation.
 
+meroPy offers two scoring systems for assigning a protease to each detected cleavage: the default frequency-based **meroPy** scoring (protease family level) and an **adapted Samorodnitsky** z-score method (specific protease level). See [Protease assignment (scoring systems)](#protease-assignment-scoring-systems) for details.
+
 ## Prerequisites
 
 It is highly recommended to create a virtual environment before installing the dependencies. You can do so by using the following commands in your python console:
@@ -24,6 +26,8 @@ Now that you have activated the virtual environment, you can install the require
 pip install pandas plotly requests beautifulsoup4 openpyxl
 pip install matplotlib seaborn numpy
 ```
+
+> **Note:** Both scoring systems (meroPy and the adapted Samorodnitsky) rely only on the dependencies already listed above — the Samorodnitsky z-score scoring uses `numpy`, so no additional packages are required.
 
 ## Input format
 
@@ -89,12 +93,35 @@ The GUI lets you pick the input file and output directory and adjust the followi
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
+| Scoring system | meroPy | How a protease is assigned to each cleavage: **meroPy** (frequency-based, family level) or **Samorodnitsky** (z-score, specific-protease level). See [Protease assignment (scoring systems)](#protease-assignment-scoring-systems). |
 | Top N families per catalytic type | 4 | How many protease families are shown individually per catalytic type in the hierarchical Sankey diagram; the rest are grouped into a "[Catalytic Type] - Other" category. |
 | Top N substrates to display | 25 | Maximum number of individual substrates shown in the visualizations; remaining substrates are aggregated into an "Other substrates" category. |
-| Termini to analyze | Both | Restrict the analysis to N-terminal, C-terminal, or both termini. |
-| Full-confidence observation count | 1000 | Observation count that maps to full confidence (weight = 1.0) using `min(1.0, log10(N + 1) / log10(full_confidence_n + 1))`. Lowering it trusts sparse families sooner at the cost of higher overfitting risk. |
+| Termini to analyze | Both | Restrict the analysis to N-terminal, C-terminal, or both termini. Mandatory for both scoring systems. |
+| Full-confidence observation count | 1000 | Observation count that maps to full confidence (weight = 1.0) using `min(1.0, log10(N + 1) / log10(full_confidence_n + 1))`. Lowering it trusts sparse families sooner at the cost of higher overfitting risk. **Applies to meroPy scoring only** — it is disabled when Samorodnitsky is selected. |
 
-A **Help** button in the controls row opens a single dialog that explains all of these parameters, and a **Reset** button restores the Full-confidence observation count to its recommended default.
+A **Help** button in the controls row opens a single dialog that explains all of these parameters, and a **Reset** button restores the Full-confidence observation count to its recommended default. When the **Samorodnitsky** scoring system is selected, the meroPy-specific controls (the full-confidence observation count and its Reset button) are disabled.
+
+## Protease assignment (scoring systems)
+
+meroPy can assign a protease to each detected cleavage using one of two scoring systems. The **termini** setting (N-terminal, C-terminal, or both) applies to both and is always required.
+
+### meroPy (default)
+
+Frequency-based scoring that assigns a protease **family** (e.g. `S01`) to each cleavage. For every family, meroPy compares the observed P4–P4′ motif to the MEROPS residue frequencies at each position (with the P1 and P1′ scissile-bond positions weighted most), damps families with few catalogued substrates via the full-confidence weight, and assigns the highest-scoring family. Every cleavage receives a family plus a runner-up.
+
+### Samorodnitsky (adapted)
+
+A z-score method adapted from Samorodnitsky et al. 2024 that assigns a **specific protease** (the full MEROPS peptidase code, e.g. `S01.072`) rather than a family. For each specific protease and motif position it computes
+
+```
+z = (x - mu) / sigma
+```
+
+where `x` is the number of MEROPS substrates with the observed amino acid at that position, and `mu`/`sigma` are the mean and standard deviation of the per-amino-acid substrate counts at that position. A cleavage's z-score for a protease is the sum of these per-position z-scores, and each cleavage is assigned to the protease with the highest z-score (its most likely origin).
+
+**How it differs from the published method.** The original method gates assignment on a per-protease outlier test — a cleavage is assigned to a protease only if its z-score exceeds `Q3 + 1.5 × IQR` of that protease's z-scores — producing a many-to-many map suited to complex protease mixtures. In our testing that gate over-claimed and failed to isolate the responsible protease, so this adapted version instead assigns each cleavage to its single best-matching protease and keeps the `Q3 + 1.5 × IQR` outlier test only as a confidence flag (the `assignment_is_outlier` column in the results table).
+
+The Samorodnitsky system needs the raw MEROPS substrate file (`merops_substrate_search.txt`); use the **Update MEROPS data** button in the GUI, or place the file in the working directory, if prompted.
 
 ## Output files
 
@@ -154,6 +181,8 @@ Warning: Could not load MEROPS data. Using built-in knowledge...
 ------------------------------------------------------------------------
 
 ## References you might want to read
+
+> Samorodnitsky S, Kruk M, Lock EF, Kunisaki KM, Morris A, Leung JM, Weise D, Mehta S, Parker LL, Jagtap PD, Griffin TJ, Wendt CH. Novel approach to exploring protease activity and targets in HIV-associated obstructive lung disease using combined proteomic-peptidomic analysis. Respir Res. 2024;25(1):337. doi: 10.1186/s12931-024-02933-9.
 
 > Rawlings ND, Morton FR, Barrett AJ. MEROPS: the peptidase database. Nucleic Acids Res. 2006;1;34(Database issue):D270-2. doi: 10.1093/nar/gkj089.
 
