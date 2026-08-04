@@ -224,6 +224,7 @@ class MeropsAnalyzer:
         S01 → Serine (S)
         M10 → Metallo (M)
         T01 → Threonine (T)
+        XM12 → Metallo (M)   (leading 'X' stripped, like 'CLE_')
         G*, N*, P*, U*, etc. → Unknown
         """
         if not family_code or family_code == "Unknown":
@@ -233,6 +234,13 @@ class MeropsAnalyzer:
         # e.g., 'CLE_M24' → 'M24' so we read 'M' not 'C'
         if family_code.startswith("CLE_"):
             family_code = family_code[4:]
+
+        # Strip a leading 'X' the same way as 'CLE_': MEROPS X-prefixed
+        # homologue codes (e.g. 'XM12', 'XS26', 'XT01') carry the true
+        # catalytic-type letter after the 'X', so 'XM12' should read as
+        # Metallo rather than falling through to Unknown.
+        if len(family_code) > 1 and family_code[0].upper() == "X":
+            family_code = family_code[1:]
 
         if not family_code:
             return "Unknown"
@@ -1155,6 +1163,150 @@ class MeropsAnalyzer:
         )
 
         return df
+
+    def create_samorodnitsky_zscore_panels(
+        self, df: pd.DataFrame, output_file: str
+    ) -> None:
+        """
+        Panel plot of Samorodnitsky z-score distributions, laid out as
+        catalytic type (rows) x sample group (columns).
+
+        For each recognised catalytic type (A, C, M, S, T) the most-assigned
+        specific protease is shown. In every cell the faded light-gray
+        histogram is *all* cleavages in that sample group and the coloured
+        histogram (the meroPy catalytic-type colour) is the subset assigned to
+        that protease; the dashed line marks the per-sample ``Q3 + 1.5 * IQR``
+        outlier gate retained from the Samorodnitsky method. This makes it easy
+        to see whether the true (assigned) cuts sit in the bulk of the
+        distribution or out in the outlier tail, and whether that pattern
+        shifts across sample groups.
+
+        Only meaningful for ``scoring_system == "samorodnitsky"`` (it needs the
+        specific-protease ``protease`` column and the protease-level
+        specificity table).
+        """
+        positions = [
+            "P4",
+            "P3",
+            "P2",
+            "P1",
+            "P1_prime",
+            "P2_prime",
+            "P3_prime",
+            "P4_prime",
+        ]
+        colors = self.get_catalytic_type_color_scheme()
+        specificity = self._load_protease_specificity()
+
+        if "protease" not in df.columns:
+            print("⚠ No 'protease' column; skipping Samorodnitsky panel plot")
+            return
+
+        # Most-assigned scorable protease per recognised catalytic type.
+        recognized = [
+            "Aspartic (A)",
+            "Cysteine (C)",
+            "Metallo (M)",
+            "Serine (S)",
+            "Threonine (T)",
+        ]
+        top_by_type = {}
+        for ct in recognized:
+            vc = df.loc[df["catalytic_type"] == ct, "protease"].value_counts()
+            vc = vc[vc.index.isin(specificity.keys())]
+            if len(vc):
+                top_by_type[ct] = vc.index[0]
+        if not top_by_type:
+            print("⚠ No scorable recognised catalytic types; skipping panel plot")
+            return
+
+        groups = sorted(df["sample_group"].unique())
+
+        def z_column(protease: str) -> pd.Series:
+            posmap = specificity[protease]
+            total = pd.Series(0.0, index=df.index)
+            valid = pd.Series(0, index=df.index)
+            for pos in positions:
+                if pos not in df.columns:
+                    continue
+                aas = posmap.get(pos, [])
+                if not aas:
+                    continue
+                cnt = Counter(aas)
+                counts = list(cnt.values())
+                if len(counts) < 2:
+                    continue
+                sigma = float(np.std(counts))
+                if sigma == 0:
+                    continue
+                mu = float(np.mean(counts))
+                colvals = df[pos]
+                present = colvals.notna() & (colvals != "X")
+                contrib = colvals.map(lambda aa: (cnt.get(aa, 0) - mu) / sigma).astype(
+                    float
+                )
+                total = total + contrib.where(present, 0.0)
+                valid = valid + present.astype(int)
+            return total.where(valid > 0, np.nan)
+
+        row_types = list(top_by_type.keys())
+        zcols = {ct: z_column(top_by_type[ct]) for ct in row_types}
+
+        nrows, ncols = len(row_types), len(groups)
+        fig, axes = plt.subplots(
+            nrows,
+            ncols,
+            figsize=(4.2 * ncols, 3.0 * nrows),
+            squeeze=False,
+            dpi=150,
+        )
+        for r, ct in enumerate(row_types):
+            prot = top_by_type[ct]
+            col = colors.get(ct, "#95A5A6")
+            zc = zcols[ct]
+            zvalid = zc.dropna()
+            if len(zvalid) == 0:
+                continue
+            bins = np.linspace(zvalid.min(), zvalid.max(), 45)
+            for c, grp in enumerate(groups):
+                ax = axes[r][c]
+                gmask = (df["sample_group"] == grp).values
+                zall_g = zc[gmask].dropna()
+                zass_g = zc[gmask & (df["protease"] == prot).values].dropna()
+                ax.hist(zall_g, bins=bins, color="#d3d7de", alpha=0.9)
+                ax.hist(zass_g, bins=bins, color=col, alpha=0.9)
+                if len(zall_g) >= 4:
+                    q1, q3 = np.percentile(zall_g, [25, 75])
+                    gate = q3 + 1.5 * (q3 - q1)
+                    ax.axvline(gate, color="#2c3e50", ls="--", lw=1.4)
+                    pct = 100 * (zass_g > gate).mean() if len(zass_g) else float("nan")
+                    ax.set_title(
+                        f"{grp}\nassigned={len(zass_g)}, {pct:.0f}% > gate({gate:.1f})",
+                        fontsize=8,
+                    )
+                else:
+                    ax.set_title(f"{grp}\nassigned={len(zass_g)}", fontsize=8)
+                if c == 0:
+                    ax.set_ylabel(
+                        f"{ct}\n{prot}\ncount",
+                        color=col,
+                        fontweight="bold",
+                        fontsize=9,
+                    )
+                if r == nrows - 1:
+                    ax.set_xlabel("z-score")
+
+        fig.suptitle(
+            "Samorodnitsky z-score distributions by catalytic type (rows) "
+            "x sample group (columns)\nlight gray = all cuts, colour = cuts "
+            "assigned to top protease",
+            fontsize=13,
+            fontweight="bold",
+        )
+        fig.tight_layout(rect=[0, 0, 1, 0.96])
+        fig.savefig(output_file, dpi=150, bbox_inches="tight", facecolor="white")
+        plt.close(fig)
+        print(f"✓ {output_file}")
 
     def annotate_with_protease_families(self, df: pd.DataFrame) -> pd.DataFrame:
         """
@@ -2881,6 +3033,13 @@ def _run_analysis_impl(
     analyzer.create_summary_statistics_plots(df_annotated, frequency_df, str(stats_dir))
 
     analyzer.create_catalytic_type_plots(df_annotated, str(stats_dir))
+
+    if analyzer.scoring_system == "samorodnitsky":
+        print("\nGenerating Samorodnitsky z-score panel plot...")
+        analyzer.create_samorodnitsky_zscore_panels(
+            df_annotated,
+            str(output_dir / "samorodnitsky_zscore_panels.png"),
+        )
 
     print("\nSaving results...")
 
