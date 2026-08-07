@@ -59,8 +59,36 @@ else:
 
 plotly_datas, plotly_binaries, plotly_hiddenimports = collect_all("plotly")
 
-datas = [
-    ("merops_data.pkl", "."),
+# The bundled MEROPS cache is optional: without it the app downloads on first
+# use. Resolve it from the repo root (not the CWD) so the build works from any
+# directory, and only include it if it is the unified format that serves both
+# scoring systems - a stale family-only pickle would silently ship a build
+# where Samorodnitsky scoring has no data.
+#
+# Regenerate it with:  python scripts/build_merops_cache.py
+merops_pkl = os.path.join(REPO_ROOT, "merops_data.pkl")
+merops_datas = []
+if os.path.exists(merops_pkl):
+    import pickle
+
+    with open(merops_pkl, "rb") as _f:
+        _payload = pickle.load(_f)
+    if isinstance(_payload, dict) and _payload.get("format") == "meroPy-merops-cache":
+        merops_datas = [(merops_pkl, ".")]
+        print(
+            f"meropy.spec: bundling MEROPS cache "
+            f"({len(_payload.get('family') or {})} families, "
+            f"{len(_payload.get('protease') or {})} proteases)"
+        )
+    else:
+        print(
+            "meropy.spec: WARNING - merops_data.pkl is in the legacy format and "
+            "will NOT be bundled. Run: python scripts/build_merops_cache.py"
+        )
+else:
+    print("meropy.spec: no merops_data.pkl found; app will download on first use.")
+
+datas = merops_datas + [
     ("assets/icon", "assets/icon"),  # bundled for the Tk window/taskbar icon
 ] + plotly_datas
 

@@ -402,7 +402,12 @@ class MeropyGUI(tk.Tk):
                 else "unknown date"
             )
             source = status.get("source", "cache")
-            self.merops_status_var.set(f"cached ({source}, updated {when})")
+            label = f"cached ({source}, updated {when})"
+            # Older caches only cover the family-level (meroPy) scoring; say so
+            # rather than letting the Samorodnitsky run fail later.
+            if not status.get("has_protease"):
+                label += " — meroPy scoring only; update for Samorodnitsky"
+            self.merops_status_var.set(label)
         else:
             self.merops_status_var.set("not downloaded — will download on first run")
 
@@ -417,10 +422,8 @@ class MeropyGUI(tk.Tk):
 
     def _update_merops_worker(self):
         try:
-            pkl_path, n_families = meroPy.download_and_cache_merops_data(
-                log=self.log_queue.put
-            )
-            self.log_queue.put(("__MEROPS_DONE__", (pkl_path, n_families)))
+            result = meroPy.download_and_cache_merops_data(log=self.log_queue.put)
+            self.log_queue.put(("__MEROPS_DONE__", result))
         except Exception as e:  # noqa: BLE001 - surface any failure to the GUI
             self.log_queue.put(("__MEROPS_ERROR__", str(e)))
 
@@ -549,14 +552,16 @@ class MeropyGUI(tk.Tk):
         messagebox.showerror(APP_TITLE, f"Analysis failed:\n{message}")
 
     def _on_merops_complete(self, result):
-        pkl_path, n_families = result
+        pkl_path, n_families = result[0], result[1]
+        n_proteases = result[2] if len(result) > 2 else None
         self.progress.stop()
         self.run_button.configure(state="normal")
         self.update_merops_button.configure(state="normal")
         self._refresh_merops_status()
-        self.status_var.set(
-            f"MEROPS data updated: {n_families} families saved to {pkl_path}"
-        )
+        counts = f"{n_families} families"
+        if n_proteases is not None:
+            counts += f" + {n_proteases} proteases"
+        self.status_var.set(f"MEROPS data updated: {counts} saved to {pkl_path}")
 
     def _on_merops_error(self, message):
         self.progress.stop()

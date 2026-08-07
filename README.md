@@ -122,7 +122,9 @@ where `x` is the number of MEROPS substrates with the observed amino acid at tha
 
 **How it differs from the published method.** The original method gates assignment on a per-protease outlier test — a cleavage is assigned to a protease only if its z-score exceeds `Q3 + 1.5 × IQR` of that protease's z-scores — producing a many-to-many map suited to complex protease mixtures. In our testing that gate over-claimed and failed to isolate the responsible protease, so this adapted version instead assigns each cleavage to its single best-matching protease and keeps the `Q3 + 1.5 × IQR` outlier test only as a confidence flag (the `assignment_is_outlier` column in the results table).
 
-The Samorodnitsky system needs the raw MEROPS substrate file (`merops_substrate_search.txt`); use the **Update MEROPS data** button in the GUI, or place the file in the working directory, if prompted.
+Both scoring systems are served by a single cache file, `merops_data.pkl`, which holds the family-level table (meroPy scoring) and the specific-protease table (Samorodnitsky scoring) side by side. The **Update MEROPS data** button downloads and rebuilds both in one step, writing to a per-user location (`%LOCALAPPDATA%\meroPy` on Windows, `~/Library/Application Support/meroPy` on macOS, `~/.cache/meroPy` on Linux). No raw text file needs to sit next to the app. Caches written by earlier versions (a family-only `merops_data.pkl`, plus a separate `merops_protease_data.pkl`) are still read; press **Update MEROPS data** once to upgrade to the unified file.
+
+To refresh the copy bundled into a packaged build, run `python scripts/build_merops_cache.py` before `pyinstaller meropy.spec`.
 
 ## Output files
 

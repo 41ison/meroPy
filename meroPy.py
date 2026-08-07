@@ -78,6 +78,167 @@ def get_app_data_dir():
     return base
 
 
+# --------------------------------------------------------------------------
+# Unified MEROPS cache
+#
+# A single ``merops_data.pkl`` holds the data needed by *both* scoring
+# systems, so the "Update MEROPS data" button produces one self-contained
+# file that works everywhere (including inside a frozen Windows build, where
+# the current working directory is not writable/predictable and the raw
+# 29 MB substrate text file is not available):
+#
+#   {
+#       "format":   "meroPy-merops-cache",
+#       "version":  2,
+#       "created":  <epoch seconds>,
+#       "family":   {"S01": {"P4": [...], ...}, ...},   # meroPy scoring
+#       "protease": {"S01.131": {"P4": [...], ...}, ...},  # Samorodnitsky
+#   }
+#
+# Caches written by older versions (a bare family-level dict, and the
+# separate ``merops_protease_data.pkl``) are still readable; see
+# ``_normalize_merops_cache``.
+# --------------------------------------------------------------------------
+
+MEROPS_CACHE_FILENAME = "merops_data.pkl"
+MEROPS_LEGACY_PROTEASE_FILENAME = "merops_protease_data.pkl"
+MEROPS_CACHE_FORMAT = "meroPy-merops-cache"
+MEROPS_CACHE_VERSION = 2
+
+# Raw MEROPS substrate exports, in order of preference.
+MEROPS_SOURCE_FILENAMES = (
+    "merops_substrate_search.txt",
+    "Substrate_search.txt",
+    "merops_cleavages.txt",
+)
+
+MEROPS_POSITIONS = (
+    "P4",
+    "P3",
+    "P2",
+    "P1",
+    "P1_prime",
+    "P2_prime",
+    "P3_prime",
+    "P4_prime",
+)
+
+
+def find_merops_source_file():
+    """
+    Locate a raw MEROPS substrate export, searching the current working
+    directory, the writable app-data directory and the bundle directory.
+    Returns a path or ``None``.
+    """
+    search_dirs = [
+        os.getcwd(),
+        str(get_app_data_dir()),
+        os.path.dirname(resource_path("")),
+    ]
+    seen = set()
+    for directory in search_dirs:
+        if not directory or directory in seen:
+            continue
+        seen.add(directory)
+        for name in MEROPS_SOURCE_FILENAMES:
+            candidate = os.path.join(directory, name)
+            if os.path.exists(candidate):
+                return candidate
+    return None
+
+
+def merops_cache_candidates():
+    """
+    Return ``[(path, source_label), ...]`` for the caches to try, in order:
+    the writable per-user cache first, then the read-only bundled copy.
+    """
+    return [
+        (str(get_app_data_dir() / MEROPS_CACHE_FILENAME), "app-data"),
+        (resource_path(MEROPS_CACHE_FILENAME), "bundled"),
+    ]
+
+
+def _looks_like_specificity_map(obj):
+    """True if ``obj`` looks like {key: {position: [aa, ...]}}."""
+    if not isinstance(obj, dict) or not obj:
+        return False
+    first = next(iter(obj.values()))
+    return isinstance(first, dict) and any(p in first for p in MEROPS_POSITIONS)
+
+
+def _normalize_merops_cache(obj):
+    """
+    Coerce any supported on-disk cache payload into
+    ``{"family": dict|None, "protease": dict|None, "version": int}``.
+
+    Handles the unified v2 payload as well as legacy bare dictionaries
+    (family-level ``merops_data.pkl`` or protease-level
+    ``merops_protease_data.pkl``), which are told apart by whether the keys
+    are full MEROPS peptidase identifiers such as ``S01.131``.
+    """
+    if isinstance(obj, dict) and obj.get("format") == MEROPS_CACHE_FORMAT:
+        return {
+            "family": obj.get("family") or None,
+            "protease": obj.get("protease") or None,
+            "version": obj.get("version", MEROPS_CACHE_VERSION),
+        }
+
+    if not _looks_like_specificity_map(obj):
+        return {"family": None, "protease": None, "version": 0}
+
+    keys = list(obj.keys())
+    dotted = sum(1 for k in keys if isinstance(k, str) and "." in k)
+    if dotted > len(keys) / 2:
+        return {"family": None, "protease": obj, "version": 1}
+    return {"family": obj, "protease": None, "version": 1}
+
+
+def read_merops_cache(path):
+    """
+    Read a MEROPS cache file. Returns the normalized dict described in
+    ``_normalize_merops_cache``, or ``None`` if the file cannot be read.
+    """
+    try:
+        with open(path, "rb") as f:
+            return _normalize_merops_cache(pickle.load(f))
+    except Exception as e:
+        print(f"⚠ Could not read MEROPS cache {path}: {e}")
+        return None
+
+
+def write_merops_cache(family_data=None, protease_data=None, path=None):
+    """
+    Write the unified cache, preserving whichever section is not supplied
+    (so updating one scoring system's data never discards the other's).
+
+    The file is written to a temporary name and then moved into place, so an
+    interrupted or failed write cannot leave a half-written pickle behind -
+    a real risk on Windows, where the app-data cache is the only copy.
+    """
+    path = path or str(get_app_data_dir() / MEROPS_CACHE_FILENAME)
+
+    if (family_data is None or protease_data is None) and os.path.exists(path):
+        existing = read_merops_cache(path) or {}
+        if family_data is None:
+            family_data = existing.get("family")
+        if protease_data is None:
+            protease_data = existing.get("protease")
+
+    payload = {
+        "format": MEROPS_CACHE_FORMAT,
+        "version": MEROPS_CACHE_VERSION,
+        "created": time.time(),
+        "family": family_data or {},
+        "protease": protease_data or {},
+    }
+
+    tmp_path = f"{path}.tmp"
+    with open(tmp_path, "wb") as f:
+        pickle.dump(payload, f, protocol=4)
+    os.replace(tmp_path, path)
+    return path
+
+
 class _LogStream:
     """
     File-like object that forwards text written to it (e.g. via ``print``)
@@ -354,11 +515,13 @@ class MeropsAnalyzer:
                 response.raise_for_status()
 
                 if save_to_file:
-                    with open(
-                        "merops_substrate_search.txt", "w", encoding="utf-8"
-                    ) as f:
+                    # Always write to the writable per-user app-data directory:
+                    # the working directory of a frozen app (e.g. Program Files
+                    # on Windows) is often read-only.
+                    raw_path = str(get_app_data_dir() / "merops_substrate_search.txt")
+                    with open(raw_path, "w", encoding="utf-8") as f:
                         f.write(response.text)
-                    print(f"✓ Downloaded and saved to merops_substrate_search.txt")
+                    print(f"✓ Downloaded and saved to {raw_path}")
 
                 return response.text
             except Exception as e:
@@ -475,77 +638,115 @@ class MeropsAnalyzer:
 
         return final_db
 
+    def parse_merops_protease_data(self, cleavage_text):
+        """
+        Parse MEROPS substrate cleavage data keyed by *specific protease*
+        (the full MEROPS peptidase identifier, e.g. ``S01.131``) rather than
+        collapsed to its family (``S01``).
+
+        Same input format as ``parse_merops_cleavage_data``; only the grouping
+        key differs. Used by the Samorodnitsky scoring system.
+        """
+        positions = list(MEROPS_POSITIONS)
+        specificity = defaultdict(lambda: {pos: [] for pos in positions})
+
+        print("\n  Parsing protease-level MEROPS specificity...")
+
+        for line in cleavage_text.strip().split("\n"):
+            if not line.strip():
+                continue
+
+            parts = line.split("\t")
+            if len(parts) < 12:
+                continue
+
+            protease = parts[1].strip().strip("'")
+            if protease.startswith("CLE_"):
+                protease = protease[4:]
+            if not protease or protease in ("-", "NULL"):
+                continue
+
+            for i, pos in enumerate(positions):
+                aa = self.convert_aa_3to1(parts[4 + i].strip().strip("'"))
+                if aa:
+                    specificity[protease][pos].append(aa)
+
+        final_db = {
+            protease: posmap
+            for protease, posmap in specificity.items()
+            if any(len(aas) > 0 for aas in posmap.values())
+        }
+
+        print(f"  ✓ Parsed specificity for {len(final_db)} specific proteases")
+        return final_db
+
     def load_merops_data(self):
         """
-        Load MEROPS data from local file or download if needed
+        Load family-level MEROPS data from the unified cache, a local raw
+        substrate file, or a fresh download - in that order.
         """
-        local_files = [
-            "merops_substrate_search.txt",
-            "Substrate_search.txt",
-            "merops_cleavages.txt",
-        ]
+        source_path = find_merops_source_file()
 
-        # Prefer a fresh cache written previously to the writable app-data
-        # directory; fall back to the read-only cache bundled with the app.
-        app_cache_file = str(get_app_data_dir() / "merops_data.pkl")
-        bundled_cache_file = resource_path("merops_data.pkl")
-
-        for cache_file in (app_cache_file, bundled_cache_file):
+        for cache_file, _source in merops_cache_candidates():
             if not os.path.exists(cache_file):
                 continue
 
-            cache_mtime = os.path.getmtime(cache_file)
-            source_newer = False
-            for source in local_files:
-                if os.path.exists(source) and os.path.getmtime(source) > cache_mtime:
-                    source_newer = True
-                    break
+            # A newer raw export supersedes the cache.
+            if source_path is not None and os.path.getmtime(
+                source_path
+            ) > os.path.getmtime(cache_file):
+                continue
 
-            if not source_newer:
-                print(f"Loading MEROPS data from cache ({cache_file})...")
-                try:
-                    with open(cache_file, "rb") as f:
-                        self.specificity_data = pickle.load(f)
+            print(f"Loading MEROPS data from cache ({cache_file})...")
+            cached = read_merops_cache(cache_file)
+            family_data = (cached or {}).get("family")
+            if family_data:
+                self.specificity_data = family_data
+                print(
+                    f"✓ Loaded cached specificity data for "
+                    f"{len(self.specificity_data)} protease families"
+                )
+                # Keep the protease-level table around so the Samorodnitsky
+                # scoring does not have to re-read the file.
+                if (cached or {}).get("protease"):
+                    self.protease_specificity_data = cached["protease"]
+                return
 
-                    if self.specificity_data and len(self.specificity_data) > 0:
-                        print(
-                            f"✓ Loaded cached specificity data for {len(self.specificity_data)} protease families"
-                        )
-                        return
-                except Exception as e:
-                    print(f"⚠ Error loading cache: {e}")
+        if source_path is not None:
+            print(f"Loading MEROPS data from {source_path}...")
+            try:
+                with open(source_path, "r", encoding="utf-8") as f:
+                    cleavage_text = f.read()
 
-        for local_file in local_files:
-            if os.path.exists(local_file):
-                print(f"Loading MEROPS data from {local_file}...")
-                try:
-                    with open(local_file, "r", encoding="utf-8") as f:
-                        cleavage_text = f.read()
+                self.specificity_data = self.parse_merops_cleavage_data(cleavage_text)
 
-                    self.specificity_data = self.parse_merops_cleavage_data(
+                if self.specificity_data and len(self.specificity_data) > 0:
+                    print(
+                        f"✓ Loaded specificity data for {len(self.specificity_data)} protease families"
+                    )
+                    # Parse both levels in one pass so the cache we write is
+                    # usable by either scoring system.
+                    self.protease_specificity_data = self.parse_merops_protease_data(
                         cleavage_text
                     )
-
-                    if self.specificity_data and len(self.specificity_data) > 0:
-                        print(
-                            f"✓ Loaded specificity data for {len(self.specificity_data)} protease families"
+                    try:
+                        path = write_merops_cache(
+                            family_data=self.specificity_data,
+                            protease_data=self.protease_specificity_data,
                         )
-                        try:
-                            print(f"Saving parsed data to cache ({app_cache_file})...")
-                            with open(app_cache_file, "wb") as f:
-                                pickle.dump(self.specificity_data, f)
-                        except Exception as e:
-                            print(f"⚠ Could not save cache: {e}")
+                        print(f"Saved parsed data to cache ({path})")
+                    except Exception as e:
+                        print(f"⚠ Could not save cache: {e}")
 
-                        self._print_family_stats()
-                        return
-                    else:
-                        print(f"⚠ {local_file} did not contain usable data")
-                except Exception as e:
-                    print(f"⚠ Error reading {local_file}: {e}")
+                    self._print_family_stats()
+                    return
+                else:
+                    print(f"⚠ {source_path} did not contain usable data")
+            except Exception as e:
+                print(f"⚠ Error reading {source_path}: {e}")
 
         print("Local MEROPS data not found. Downloading...")
-        cleavage_text = self.download_merops_substrate_data()
+        cleavage_text = self.download_merops_substrate_data(save_to_file=False)
 
         if cleavage_text:
             self.specificity_data = self.parse_merops_cleavage_data(cleavage_text)
@@ -554,6 +755,17 @@ class MeropsAnalyzer:
                 print(
                     f"✓ Loaded specificity data for {len(self.specificity_data)} protease families"
                 )
+                self.protease_specificity_data = self.parse_merops_protease_data(
+                    cleavage_text
+                )
+                try:
+                    path = write_merops_cache(
+                        family_data=self.specificity_data,
+                        protease_data=self.protease_specificity_data,
+                    )
+                    print(f"Saved parsed data to cache ({path})")
+                except Exception as e:
+                    print(f"⚠ Could not save cache: {e}")
                 self._print_family_stats()
             else:
                 print(
@@ -925,78 +1137,61 @@ class MeropsAnalyzer:
         if getattr(self, "protease_specificity_data", None):
             return self.protease_specificity_data
 
-        positions = [
-            "P4",
-            "P3",
-            "P2",
-            "P1",
-            "P1_prime",
-            "P2_prime",
-            "P3_prime",
-            "P4_prime",
-        ]
-        local_files = [
-            "merops_substrate_search.txt",
-            "Substrate_search.txt",
-            "merops_cleavages.txt",
-        ]
-        app_cache = str(get_app_data_dir() / "merops_protease_data.pkl")
-        source_path = next((p for p in local_files if os.path.exists(p)), None)
+        source_path = find_merops_source_file()
 
-        # Use the pickle if present and at least as new as the raw source.
-        if os.path.exists(app_cache) and (
-            source_path is None
-            or os.path.getmtime(app_cache) >= os.path.getmtime(source_path)
-        ):
-            try:
-                with open(app_cache, "rb") as f:
-                    self.protease_specificity_data = pickle.load(f)
+        # 1. Unified cache (app-data, then bundled), unless a newer raw export
+        #    is available. Falls back to the legacy standalone protease pickle
+        #    written by earlier versions.
+        legacy_cache = str(get_app_data_dir() / MEROPS_LEGACY_PROTEASE_FILENAME)
+        candidates = merops_cache_candidates() + [(legacy_cache, "legacy")]
+
+        for cache_file, _source in candidates:
+            if not os.path.exists(cache_file):
+                continue
+            if source_path is not None and os.path.getmtime(
+                source_path
+            ) > os.path.getmtime(cache_file):
+                continue
+
+            cached = read_merops_cache(cache_file)
+            protease_data = (cached or {}).get("protease")
+            if protease_data:
+                self.protease_specificity_data = protease_data
                 print(
                     f"Loaded protease-level specificity for "
-                    f"{len(self.protease_specificity_data)} proteases (cache)"
+                    f"{len(protease_data)} proteases (cache: {cache_file})"
                 )
                 return self.protease_specificity_data
-            except Exception as e:
-                print(f"⚠ Could not read protease cache: {e}")
 
-        if source_path is None:
-            raise FileNotFoundError(
-                "Samorodnitsky scoring needs the raw MEROPS substrate file "
-                "(merops_substrate_search.txt). Use 'Update MEROPS data' to "
-                "download it, then re-run."
+        # 2. Raw substrate export, if one is lying around.
+        if source_path is not None:
+            print(f"Parsing protease-level MEROPS specificity from {source_path}...")
+            with open(source_path, "r", encoding="utf-8") as f:
+                cleavage_text = f.read()
+        else:
+            # 3. Nothing cached and no raw file: download it. This keeps a
+            #    frozen app self-sufficient - it never needs a text file next
+            #    to the executable.
+            print("No protease-level MEROPS data cached. Downloading from MEROPS...")
+            cleavage_text = self.download_merops_substrate_data(save_to_file=False)
+            if not cleavage_text:
+                raise FileNotFoundError(
+                    "Samorodnitsky scoring needs MEROPS substrate data, but no "
+                    "cache was found and the download failed. Use 'Update MEROPS "
+                    "data' while connected to the internet, then re-run."
+                )
+
+        self.protease_specificity_data = self.parse_merops_protease_data(cleavage_text)
+
+        if not self.protease_specificity_data:
+            raise ValueError(
+                "MEROPS substrate data contained no usable protease-level "
+                "specificity information."
             )
 
-        print(f"Parsing protease-level MEROPS specificity from {source_path}...")
-        specificity = defaultdict(lambda: {pos: [] for pos in positions})
-        with open(source_path, "r", encoding="utf-8") as f:
-            for line in f:
-                if not line.strip():
-                    continue
-                parts = line.split("\t")
-                if len(parts) < 12:
-                    continue
-                protease = parts[1].strip().strip("'")
-                if protease.startswith("CLE_"):
-                    protease = protease[4:]
-                if not protease or protease in ("-", "NULL"):
-                    continue
-                for i, pos in enumerate(positions):
-                    aa = self.convert_aa_3to1(parts[4 + i].strip().strip("'"))
-                    if aa:
-                        specificity[protease][pos].append(aa)
-
-        self.protease_specificity_data = {
-            protease: posmap
-            for protease, posmap in specificity.items()
-            if any(len(aas) > 0 for aas in posmap.values())
-        }
-        print(
-            f"✓ Parsed specificity for "
-            f"{len(self.protease_specificity_data)} specific proteases"
-        )
         try:
-            with open(app_cache, "wb") as f:
-                pickle.dump(self.protease_specificity_data, f)
+            # Merge into the unified cache without disturbing family data.
+            write_merops_cache(protease_data=self.protease_specificity_data)
         except Exception as e:
             print(f"⚠ Could not save protease cache: {e}")
 
@@ -2718,34 +2913,77 @@ class MeropsAnalyzer:
 
 def merops_cache_status():
     """
-    Report the status of the parsed MEROPS cache (``merops_data.pkl``).
+    Report the status of the unified MEROPS cache (``merops_data.pkl``).
 
     Returns a dict with:
       - ``exists``: bool, whether a usable pkl was found
       - ``path``: str or None, the path that will be used
       - ``mtime``: float or None, last-modified epoch seconds
       - ``source``: "app-data" | "bundled" | None
+      - ``version``: cache format version (0 if unreadable, 1 = legacy)
+      - ``n_families`` / ``n_proteases``: entry counts (0 if that section is absent)
+      - ``has_family`` / ``has_protease``: whether each scoring system is covered
+      - ``scoring_systems``: list of supported scoring systems
     """
-    app_cache_file = str(get_app_data_dir() / "merops_data.pkl")
-    bundled_cache_file = resource_path("merops_data.pkl")
+    missing = {
+        "exists": False,
+        "path": None,
+        "mtime": None,
+        "source": None,
+        "version": 0,
+        "n_families": 0,
+        "n_proteases": 0,
+        "has_family": False,
+        "has_protease": False,
+        "scoring_systems": [],
+    }
 
-    for path, source in ((app_cache_file, "app-data"), (bundled_cache_file, "bundled")):
-        if os.path.exists(path):
-            return {
-                "exists": True,
-                "path": path,
-                "mtime": os.path.getmtime(path),
-                "source": source,
-            }
+    for path, source in merops_cache_candidates():
+        if not os.path.exists(path):
+            continue
 
-    return {"exists": False, "path": None, "mtime": None, "source": None}
+        cached = read_merops_cache(path) or {}
+        family = cached.get("family") or {}
+        protease = cached.get("protease") or {}
+
+        # The legacy standalone protease pickle still counts as coverage for
+        # the Samorodnitsky system.
+        if not protease:
+            legacy = str(get_app_data_dir() / MEROPS_LEGACY_PROTEASE_FILENAME)
+            if os.path.exists(legacy):
+                protease = (read_merops_cache(legacy) or {}).get("protease") or {}
+
+        scoring_systems = []
+        if family:
+            scoring_systems.append("meropy")
+        if protease:
+            scoring_systems.append("samorodnitsky")
+
+        return {
+            "exists": bool(family or protease),
+            "path": path,
+            "mtime": os.path.getmtime(path),
+            "source": source,
+            "version": cached.get("version", 0),
+            "n_families": len(family),
+            "n_proteases": len(protease),
+            "has_family": bool(family),
+            "has_protease": bool(protease),
+            "scoring_systems": scoring_systems,
+        }
+
+    return missing
 
 
 def _download_and_cache_impl():
     """
-    Download MEROPS substrate data, parse it, and write the parsed dict to the
-    writable app-data cache (``merops_data.pkl``). Returns (pkl_path, n_families).
-    Raises RuntimeError on failure.
+    Download MEROPS substrate data, parse it at both the family and the
+    specific-protease level, and write a single unified ``merops_data.pkl``
+    to the writable app-data cache. The resulting file serves *both* scoring
+    systems, so no raw text file needs to sit next to the executable.
+
+    Returns ``(pkl_path, n_families, n_proteases)``. Raises RuntimeError on
+    failure.
     """
     analyzer = MeropsAnalyzer(use_local_data=False)
 
@@ -2759,20 +2997,30 @@ def _download_and_cache_impl():
             "Downloaded MEROPS data did not contain usable specificity information."
         )
 
-    pkl_path = str(get_app_data_dir() / "merops_data.pkl")
-    with open(pkl_path, "wb") as f:
-        pickle.dump(specificity_data, f)
+    protease_data = analyzer.parse_merops_protease_data(cleavage_text)
+    if not protease_data:
+        raise RuntimeError(
+            "Downloaded MEROPS data did not contain usable protease-level "
+            "specificity information."
+        )
+
+    pkl_path = write_merops_cache(
+        family_data=specificity_data, protease_data=protease_data
+    )
 
     print(f"✓ Saved parsed MEROPS data to {pkl_path}")
     print(f"✓ {len(specificity_data)} protease families with specificity data")
+    print(f"✓ {len(protease_data)} specific proteases with specificity data")
+    print("✓ This single file serves both the meroPy and Samorodnitsky scoring systems")
 
-    return pkl_path, len(specificity_data)
+    return pkl_path, len(specificity_data), len(protease_data)
 
 
 def download_and_cache_merops_data(log=print):
     """
     Download and cache MEROPS data, optionally routing progress through a
-    ``log`` callback (e.g. the GUI log queue). Returns (pkl_path, n_families).
+    ``log`` callback (e.g. the GUI log queue).
+    Returns ``(pkl_path, n_families, n_proteases)``.
     """
     if log is print:
         return _download_and_cache_impl()
@@ -3117,6 +3365,10 @@ def _run_analysis_impl(
     merops_status = merops_cache_status()
     if merops_status["exists"]:
         merops_source = f"{merops_status['source']} cache ({merops_status['path']})"
+        merops_source += (
+            f", {merops_status['n_families']} families"
+            f"/{merops_status['n_proteases']} proteases"
+        )
         if merops_status["mtime"]:
             merops_source += f", updated {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(merops_status['mtime']))}"
     else:
