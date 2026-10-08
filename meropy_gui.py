@@ -19,6 +19,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import meroPy
+from meropy_target_tab import TargetProteinTab
 
 
 APP_TITLE = "meroPy"
@@ -106,15 +107,31 @@ class MeropyGUI(tk.Tk):
         super().__init__()
 
         self.title(APP_TITLE)
-        self.geometry("760x720")
-        self.minsize(640, 600)
+        self.geometry("1000x780")
+        self.minsize(760, 640)
 
         self.log_queue = queue.Queue()
         self.worker_thread = None
         self.output_dir_result = None
+        self.last_results_df = None
 
         self._set_app_icon()
+
+        # Tabs: the original analysis form lives unchanged in the first tab;
+        # the Target Protein map is the second.
+        self.notebook = ttk.Notebook(self)
+        self.notebook.pack(fill="both", expand=True)
+        self.analysis_tab = ttk.Frame(self.notebook)
+        self.notebook.add(self.analysis_tab, text="Analysis")
         self._build_widgets()
+        self.target_tab = TargetProteinTab(self.notebook, app=self)
+        self.notebook.add(self.target_tab, text="Target Protein")
+
+        self.status_var = tk.StringVar(value="Ready.")
+        ttk.Label(self, textvariable=self.status_var, anchor="w").pack(
+            fill="x", padx=8, pady=(0, 6)
+        )
+
         self.after(100, self._poll_log_queue)
 
     def _set_app_icon(self):
@@ -145,7 +162,8 @@ class MeropyGUI(tk.Tk):
     def _build_widgets(self):
         pad = {"padx": 8, "pady": 6}
 
-        form = ttk.Frame(self)
+        parent = self.analysis_tab
+        form = ttk.Frame(parent)
         form.pack(fill="x", **pad)
         form.columnconfigure(1, weight=1)
 
@@ -260,7 +278,7 @@ class MeropyGUI(tk.Tk):
         # Set the initial enabled/disabled state of the meroPy-only controls.
         self._on_scoring_change()
 
-        controls = ttk.Frame(self)
+        controls = ttk.Frame(parent)
         controls.pack(fill="x", **pad)
         self.run_button = ttk.Button(
             controls, text="Run analysis", command=self._on_run
@@ -280,7 +298,7 @@ class MeropyGUI(tk.Tk):
         self.progress = ttk.Progressbar(controls, mode="indeterminate", length=200)
         self.progress.pack(side="right")
 
-        log_frame = ttk.Frame(self)
+        log_frame = ttk.Frame(parent)
         log_frame.pack(fill="both", expand=True, **pad)
         ttk.Label(log_frame, text="Log:").pack(anchor="w")
 
@@ -293,11 +311,6 @@ class MeropyGUI(tk.Tk):
         self.log_text.configure(yscrollcommand=scrollbar.set)
         self.log_text.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
-
-        self.status_var = tk.StringVar(value="Ready.")
-        ttk.Label(self, textvariable=self.status_var, anchor="w").pack(
-            fill="x", padx=8, pady=(0, 6)
-        )
 
     def _on_scoring_change(self):
         """Enable meroPy-score-only controls only when meroPy scoring is chosen.
@@ -407,6 +420,8 @@ class MeropyGUI(tk.Tk):
             # rather than letting the Samorodnitsky run fail later.
             if not status.get("has_protease"):
                 label += " — meroPy scoring only; update for Samorodnitsky"
+            if not status.get("has_substrate"):
+                label += " — no substrate sites; update for Target Protein tab"
             self.merops_status_var.set(label)
         else:
             self.merops_status_var.set("not downloaded — will download on first run")
@@ -491,7 +506,7 @@ class MeropyGUI(tk.Tk):
         scoring_system,
     ):
         try:
-            meroPy.run_analysis(
+            df_final = meroPy.run_analysis(
                 input_file,
                 output_dir,
                 top_families=top_families,
@@ -501,7 +516,7 @@ class MeropyGUI(tk.Tk):
                 scoring_system=scoring_system,
                 log=self.log_queue.put,
             )
-            self.log_queue.put(("__DONE__", output_dir))
+            self.log_queue.put(("__DONE__", (output_dir, df_final)))
         except Exception as e:  # noqa: BLE001 - surface any failure to the GUI
             self.log_queue.put(("__ERROR__", str(e)))
 
@@ -511,7 +526,7 @@ class MeropyGUI(tk.Tk):
             while True:
                 item = self.log_queue.get_nowait()
                 if isinstance(item, tuple) and item[0] == "__DONE__":
-                    self._on_run_complete(item[1])
+                    self._on_run_complete(*item[1])
                 elif isinstance(item, tuple) and item[0] == "__ERROR__":
                     self._on_run_error(item[1])
                 elif isinstance(item, tuple) and item[0] == "__MEROPS_DONE__":
@@ -535,13 +550,18 @@ class MeropyGUI(tk.Tk):
         self.log_text.delete("1.0", "end")
         self.log_text.configure(state="disabled")
 
-    def _on_run_complete(self, output_dir):
+    def _on_run_complete(self, output_dir, df_final=None):
         self.progress.stop()
         self.run_button.configure(state="normal")
         self.update_merops_button.configure(state="normal")
         self.output_dir_result = output_dir
         self.open_output_button.configure(state="normal")
         self.status_var.set(f"Done. Results saved to: {os.path.abspath(output_dir)}")
+        self.last_results_df = df_final
+        try:
+            self.target_tab.set_results(df_final)
+        except Exception:  # noqa: BLE001 - never let the map tab break a run
+            pass
 
     def _on_run_error(self, message):
         self.progress.stop()
@@ -558,6 +578,7 @@ class MeropyGUI(tk.Tk):
         self.run_button.configure(state="normal")
         self.update_merops_button.configure(state="normal")
         self._refresh_merops_status()
+        self.target_tab.substrate_df = None
         counts = f"{n_families} families"
         if n_proteases is not None:
             counts += f" + {n_proteases} proteases"

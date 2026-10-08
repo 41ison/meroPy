@@ -102,6 +102,22 @@ The GUI lets you pick the input file and output directory and adjust the followi
 
 A **Help** button in the controls row opens a single dialog that explains all of these parameters, and a **Reset** button restores the Full-confidence observation count to its recommended default. When the **Samorodnitsky** scoring system is selected, the meroPy-specific controls (the full-confidence observation count and its Reset button) are disabled.
 
+### Target Protein tab
+
+The second tab of the GUI draws a 1-D map of a single protein with every known or inferred endoproteolytic cleavage site as a pin at the scissile bond (between P1 and P1′), colour-coded by the catalytic type of the responsible peptidase (Aspartic, Cysteine, Glutamic, Metallo, Serine, Threonine, Mixed/Unknown). Hovering over a pin shows the bond (`Arg145 ↓ Ser146`), the P4–P4′ motif, the peptidase name / MEROPS code / catalytic type, and either the MEROPS evidence and reference or the sample group, peptide count and predicted family for user data. The toolbar under the plot provides zoom/pan for long sequences, and the table below lists every mapped site (selecting a row highlights its pin).
+
+Three modes are available:
+
+| Mode | Data needed | What is shown |
+|------|-------------|---------------|
+| MEROPS reference | none (standalone) | All MEROPS substrate records for a protein chosen by UniProt accession or substrate name (type-ahead), or via **Search UniProt…** for gene/protein names. MEROPS pins above the backbone. Filter by organism, catalytic type and cleavage type (physiological, non-physiological, synthetic, theoretical, pathological). |
+| User data | input file loaded with **Load user data** | Every peptide terminus in the dataset mapped onto the protein's sequence from the input file (triangles below the backbone). After an analysis run has completed, pins are coloured by the predicted catalytic type and the tooltip shows the predicted family and confidence. |
+| Comparative overlay | input file + MEROPS table | Both layers; user sites are tagged **known** / **novel** against MEROPS (with an adjustable residue tolerance) and MEROPS sites **observed** / **not observed**; matched pins get a black outline. |
+
+Full-length sequences for reference mode are fetched from UniProt REST and cached locally (`uniprot_sequences.json` in the per-user data directory); for offline use, point the **Sequence FASTA** field at a local FASTA file and it is consulted first. If no sequence can be obtained, the map is drawn using the highest MEROPS position as the length. **Export PNG / SVG / CSV** writes a 300 dpi figure or the table of mapped sites.
+
+The reference data come from the MEROPS `Substrate_search.txt` export, which records, per cleavage, the substrate UniProt accession, the P1 residue number, the P4–P4′ motif, the peptidase, the evidence code and the literature reference. The Target Protein tab needs the per-site table that was added to `merops_data.pkl` (cache version 3); if the MEROPS status line on the Analysis tab reports "no substrate sites", press **Update MEROPS data** once.
+
 ## Protease assignment (scoring systems)
 
 meroPy can assign a protease to each detected cleavage using one of two scoring systems. The **termini** setting (N-terminal, C-terminal, or both) applies to both and is always required.
@@ -122,7 +138,9 @@ where `x` is the number of MEROPS substrates with the observed amino acid at tha
 
 **How it differs from the published method.** The original method gates assignment on a per-protease outlier test — a cleavage is assigned to a protease only if its z-score exceeds `Q3 + 1.5 × IQR` of that protease's z-scores — producing a many-to-many map suited to complex protease mixtures. In our testing that gate over-claimed and failed to isolate the responsible protease, so this adapted version instead assigns each cleavage to its single best-matching protease and keeps the `Q3 + 1.5 × IQR` outlier test only as a confidence flag (the `assignment_is_outlier` column in the results table).
 
-Both scoring systems are served by a single cache file, `merops_data.pkl`, which holds the family-level table (meroPy scoring) and the specific-protease table (Samorodnitsky scoring) side by side. The **Update MEROPS data** button downloads and rebuilds both in one step, writing to a per-user location (`%LOCALAPPDATA%\meroPy` on Windows, `~/Library/Application Support/meroPy` on macOS, `~/.cache/meroPy` on Linux). No raw text file needs to sit next to the app. Caches written by earlier versions (a family-only `merops_data.pkl`, plus a separate `merops_protease_data.pkl`) are still read; press **Update MEROPS data** once to upgrade to the unified file.
+Catalytic types are derived from the first letter of the MEROPS code: A (aspartic), C (cysteine), G (glutamic), M (metallo), S (serine), T (threonine); N (asparagine), P (mixed), U (unknown) and unassigned X codes are grouped as "Mixed/Unknown".
+
+Both scoring systems and the Target Protein tab are served by a single cache file, `merops_data.pkl`, which holds the family-level table (meroPy scoring), the specific-protease table (Samorodnitsky scoring) and the per-site substrate cleavage table (Target Protein tab) side by side. The **Update MEROPS data** button downloads and rebuilds both in one step, writing to a per-user location (`%LOCALAPPDATA%\meroPy` on Windows, `~/Library/Application Support/meroPy` on macOS, `~/.cache/meroPy` on Linux). No raw text file needs to sit next to the app. Caches written by earlier versions (a family-only `merops_data.pkl`, plus a separate `merops_protease_data.pkl`) are still read; press **Update MEROPS data** once to upgrade to the unified file.
 
 To refresh the copy bundled into a packaged build, run `python scripts/build_merops_cache.py` before `pyinstaller meropy.spec`.
 

@@ -3,8 +3,9 @@ Build (or upgrade) the unified MEROPS cache bundled with meroPy.
 
 The cache is a single ``merops_data.pkl`` containing both specificity tables:
 
-    family   -> used by the default meroPy frequency scoring
-    protease -> used by the Samorodnitsky z-score scoring
+    family    -> used by the default meroPy frequency scoring
+    protease  -> used by the Samorodnitsky z-score scoring
+    substrate -> per-site substrate cleavage table (Target Protein tab)
 
 Usage
 -----
@@ -53,19 +54,27 @@ def main():
 
     family_data = analyzer.parse_merops_cleavage_data(cleavage_text)
     protease_data = analyzer.parse_merops_protease_data(cleavage_text)
+    substrate_df = meroPy.parse_merops_substrate_cleavages(
+        cleavage_text, aa_3to1=analyzer.aa_3to1
+    )
 
-    if not family_data or not protease_data:
+    if not family_data or not protease_data or substrate_df.empty:
         sys.exit("Parsed data was empty; refusing to write a cache.")
 
     path = meroPy.write_merops_cache(
-        family_data=family_data, protease_data=protease_data, path=args.output
+        family_data=family_data,
+        protease_data=protease_data,
+        substrate_data=substrate_df,
+        path=args.output,
     )
 
     size_mb = os.path.getsize(path) / 1024**2
     print(
         f"\n✓ Wrote {path} ({size_mb:.1f} MB)\n"
         f"  {len(family_data)} families (meroPy scoring)\n"
-        f"  {len(protease_data)} proteases (Samorodnitsky scoring)"
+        f"  {len(protease_data)} proteases (Samorodnitsky scoring)\n"
+        f"  {len(substrate_df)} substrate cleavage sites "
+        f"({substrate_df['substrate_acc'].nunique()} substrates)"
     )
 
 

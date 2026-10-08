@@ -98,6 +98,11 @@ hiddenimports = plotly_hiddenimports + [
     "PIL",
     "openpyxl",
     "bs4",
+    # Target Protein tab: embedded matplotlib canvas and helper modules.
+    "matplotlib.backends.backend_tkagg",
+    "meropy_target_tab",
+    "meropy_target",
+    "meropy_sequences",
 ]
 
 # Explicitly excluded so that, even if the build environment happens to

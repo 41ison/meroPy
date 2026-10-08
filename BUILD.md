@@ -136,6 +136,17 @@ input file and output directory, users can adjust:
 
 A **Help** button in the controls row opens a single dialog that explains all of these parameters, and a **Reset** button restores the Full-confidence observation count to its recommended default.
 
+The **Target Protein** tab (1-D cleavage-site map) is described in the README. It needs the per-site substrate table in `merops_data.pkl` (cache version 3); regenerate the bundled copy with `python scripts/build_merops_cache.py [Substrate_search.txt]` before packaging so the app works offline.
+
+## Running the tests
+
+```bash
+pip install pytest
+python -m pytest tests -q
+```
+
+The suite covers the MEROPS substrate parser and cache format, catalytic-type mapping, sequence retrieval (UniProt calls are mocked) and the Target Protein site model. The Tk GUI itself is not unit-tested.
+
 ## `--onefile` vs `--onedir`
 
 `meropy.spec` builds `--onefile` by default (single binary, slower cold

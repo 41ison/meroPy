@@ -33,7 +33,7 @@ jobs:
       - name: Smoke test (import + headless build check)
         shell: bash
         run: |
-          python -c "import meroPy; print('meroPy imports OK')"
+          python -c "import meroPy, meropy_target, meropy_sequences; print('meroPy imports OK')"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

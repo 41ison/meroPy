@@ -93,6 +93,8 @@ def get_app_data_dir():
 #       "created":  <epoch seconds>,
 #       "family":   {"S01": {"P4": [...], ...}, ...},   # meroPy scoring
 #       "protease": {"S01.131": {"P4": [...], ...}, ...},  # Samorodnitsky
+#       "substrate": {"columns": [...], "rows": [[...], ...]},  # v3: per-site
+#                     substrate cleavage table (Target Protein tab)
 #   }
 #
 # Caches written by older versions (a bare family-level dict, and the
@@ -103,7 +105,25 @@ def get_app_data_dir():
 MEROPS_CACHE_FILENAME = "merops_data.pkl"
 MEROPS_LEGACY_PROTEASE_FILENAME = "merops_protease_data.pkl"
 MEROPS_CACHE_FORMAT = "meroPy-merops-cache"
-MEROPS_CACHE_VERSION = 2
+MEROPS_CACHE_VERSION = 3
+
+# Columns of the substrate cleavage table stored in the v3 cache.
+SUBSTRATE_COLUMNS = (
+    "cleavage_id",
+    "substrate_acc",
+    "substrate_name",
+    "organism",
+    "p1_pos",
+    "site_motif",
+    "peptidase_code",
+    "peptidase_name",
+    "family",
+    "catalytic_type",
+    "evidence",
+    "cleavage_type",
+    "reference",
+    "ref_id",
+)
 
 # Raw MEROPS substrate exports, in order of preference.
 MEROPS_SOURCE_FILENAMES = (
@@ -121,6 +141,33 @@ MEROPS_POSITIONS = (
     "P2_prime",
     "P3_prime",
     "P4_prime",
+)
+
+# MEROPS catalytic-type letter (first character of a family/peptidase code)
+# → human-readable catalytic type. N (asparagine), P (mixed), U (unknown) and
+# bare X (unassigned) are grouped as "Mixed/Unknown".
+CATALYTIC_TYPE_BY_LETTER = {
+    "A": "Aspartic (A)",
+    "C": "Cysteine (C)",
+    "S": "Serine (S)",
+    "M": "Metallo (M)",
+    "T": "Threonine (T)",
+    "G": "Glutamic (G)",
+    "N": "Mixed/Unknown",
+    "P": "Mixed/Unknown",
+    "U": "Mixed/Unknown",
+    "X": "Mixed/Unknown",
+}
+
+CATALYTIC_TYPE_ORDER = (
+    "Aspartic (A)",
+    "Cysteine (C)",
+    "Glutamic (G)",
+    "Metallo (M)",
+    "Serine (S)",
+    "Threonine (T)",
+    "Mixed/Unknown",
+    "Unknown",
 )
 
 
@@ -180,17 +227,18 @@ def _normalize_merops_cache(obj):
         return {
             "family": obj.get("family") or None,
             "protease": obj.get("protease") or None,
+            "substrate": obj.get("substrate") or None,
             "version": obj.get("version", MEROPS_CACHE_VERSION),
         }
 
     if not _looks_like_specificity_map(obj):
-        return {"family": None, "protease": None, "version": 0}
+        return {"family": None, "protease": None, "substrate": None, "version": 0}
 
     keys = list(obj.keys())
     dotted = sum(1 for k in keys if isinstance(k, str) and "." in k)
     if dotted > len(keys) / 2:
-        return {"family": None, "protease": obj, "version": 1}
-    return {"family": obj, "protease": None, "version": 1}
+        return {"family": None, "protease": obj, "substrate": None, "version": 1}
+    return {"family": obj, "protease": None, "substrate": None, "version": 1}
 
 
 def read_merops_cache(path):
@@ -206,10 +254,15 @@ def read_merops_cache(path):
         return None
 
 
-def write_merops_cache(family_data=None, protease_data=None, path=None):
+def write_merops_cache(
+    family_data=None, protease_data=None, substrate_data=None, path=None
+):
     """
     Write the unified cache, preserving whichever section is not supplied
     (so updating one scoring system's data never discards the other's).
+
+    ``substrate_data`` is either a pandas DataFrame with ``SUBSTRATE_COLUMNS``
+    or the already-serialised ``{"columns": [...], "rows": [...]}`` form.
 
     The file is written to a temporary name and then moved into place, so an
     interrupted or failed write cannot leave a half-written pickle behind -
@@ -217,12 +270,19 @@ def write_merops_cache(family_data=None, protease_data=None, path=None):
     """
     path = path or str(get_app_data_dir() / MEROPS_CACHE_FILENAME)
 
-    if (family_data is None or protease_data is None) and os.path.exists(path):
+    if (
+        family_data is None or protease_data is None or substrate_data is None
+    ) and os.path.exists(path):
         existing = read_merops_cache(path) or {}
         if family_data is None:
             family_data = existing.get("family")
         if protease_data is None:
             protease_data = existing.get("protease")
+        if substrate_data is None:
+            substrate_data = existing.get("substrate")
+
+    if isinstance(substrate_data, pd.DataFrame):
+        substrate_data = serialize_substrate_table(substrate_data)
 
     payload = {
         "format": MEROPS_CACHE_FORMAT,
@@ -230,6 +290,7 @@ def write_merops_cache(family_data=None, protease_data=None, path=None):
         "created": time.time(),
         "family": family_data or {},
         "protease": protease_data or {},
+        "substrate": substrate_data or {},
     }
 
     tmp_path = f"{path}.tmp"
@@ -237,6 +298,200 @@ def write_merops_cache(family_data=None, protease_data=None, path=None):
         pickle.dump(payload, f, protocol=4)
     os.replace(tmp_path, path)
     return path
+
+
+# --------------------------------------------------------------------------
+# Substrate cleavage table (per-site MEROPS records)
+# --------------------------------------------------------------------------
+#
+# ``Substrate_search.txt`` is tab-separated with no header. The column layout
+# (0-based) was inferred from the data and matches the ``Substrate_search.sql``
+# dump on the MEROPS FTP site:
+#
+#    0  cleavage id            'CLE0166506'
+#    1  peptidase code         'A01.001', 'CLE_M24', 'S01.UPW'
+#    2  substrate name         'alcohol dehydrogenase'
+#    3  cleavage description   'peptide-Ala107+Val-peptide'
+#    4-11 P4 P3 P2 P1 P1' P2' P3' P4'  (3-letter codes, '-' if absent)
+#   12  reference              '<%Thatcher %etal, 1980[20090511A888]%>'
+#   13  substrate UniProt acc  'P00334'   (NULL for synthetic substrates)
+#   14  P1 residue number      107  (scissile bond is 107 | 108)
+#   15  organism               'Drosophila melanogaster'
+#   16  peptidase name         'pepsin A'
+#   17-18 internal ids (mostly NULL)
+#   19  residue range          '1-256'
+#   20  evidence code          'MS', 'NT', 'CS', 'AA', 'Y', 'MU', 'NU'
+#   21  secondary evidence     'VT'
+#   22  cleavage type          'physiological', 'non-physiological', ...
+# --------------------------------------------------------------------------
+
+_REF_ID_RE = re.compile(r"\[([0-9A-Za-z]+)\]")
+
+
+def _clean_field(value):
+    """Strip the single quotes MEROPS wraps around text fields; NULL → ''."""
+    if value is None:
+        return ""
+    value = value.strip()
+    if value == "NULL":
+        return ""
+    if len(value) >= 2 and value[0] == "'" and value[-1] == "'":
+        value = value[1:-1].strip()
+    return value.replace("\\'", "'")
+
+
+def serialize_substrate_table(df):
+    """DataFrame → compact, pickle-friendly ``{"columns", "rows"}`` dict."""
+    cols = list(SUBSTRATE_COLUMNS)
+    return {"columns": cols, "rows": df[cols].values.tolist()}
+
+
+def deserialize_substrate_table(obj):
+    """Inverse of ``serialize_substrate_table``. Returns an empty frame if
+    ``obj`` is missing or malformed."""
+    if isinstance(obj, pd.DataFrame):
+        return obj
+    if not obj or "columns" not in obj or "rows" not in obj:
+        return pd.DataFrame(columns=list(SUBSTRATE_COLUMNS))
+    df = pd.DataFrame(obj["rows"], columns=obj["columns"])
+    if "p1_pos" in df.columns:
+        df["p1_pos"] = df["p1_pos"].astype(int)
+    return df
+
+
+def parse_merops_substrate_cleavages(cleavage_text, aa_3to1=None, log=print):
+    """
+    Parse the raw ``Substrate_search.txt`` export into a per-site table with
+    ``SUBSTRATE_COLUMNS``. Rows without a UniProt accession or an integer P1
+    position (synthetic peptides, incomplete records) are skipped.
+
+    ``site_motif`` is the P4–P4' octapeptide in 1-letter code, with ``X`` for
+    unknown/modified residues and ``-`` where MEROPS has no residue.
+    """
+    if aa_3to1 is None:
+        aa_3to1 = MeropsAnalyzer(use_local_data=False).aa_3to1
+
+    def to1(code):
+        code = _clean_field(code)
+        if not code or code == "-":
+            return "-"
+        return aa_3to1.get(code, "X")
+
+    # Intern repeated strings (names, organisms, references, motifs) so the
+    # pickled cache stores each distinct value once instead of per row.
+    _pool = {}
+
+    def intern(value):
+        return _pool.setdefault(value, value)
+
+    rows = []
+    n_skipped = 0
+    for line in cleavage_text.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        if len(parts) < 23:
+            n_skipped += 1
+            continue
+
+        acc = _clean_field(parts[13])
+        pos_text = _clean_field(parts[14])
+        if not acc or not pos_text:
+            n_skipped += 1
+            continue
+        try:
+            p1_pos = int(float(pos_text))
+        except ValueError:
+            n_skipped += 1
+            continue
+        if p1_pos < 1:
+            n_skipped += 1
+            continue
+
+        code = _clean_field(parts[1])
+        family = code[4:] if code.startswith("CLE_") else code.split(".")[0]
+        reference = _clean_field(parts[12])
+        if reference.startswith("<%") and reference.endswith("%>"):
+            reference = reference[2:-2]
+        m = _REF_ID_RE.search(reference)
+        ref_id = m.group(1) if m else ""
+        if m:
+            reference = reference[: m.start()].strip()
+        reference = reference.replace("%etal", "et al.")
+
+        rows.append(
+            [
+                _clean_field(parts[0]),
+                intern(acc),
+                intern(_clean_field(parts[2])),
+                intern(_clean_field(parts[15])),
+                p1_pos,
+                intern("".join(to1(p) for p in parts[4:12])),
+                intern(code),
+                intern(_clean_field(parts[16])),
+                intern(family),
+                intern(get_catalytic_type_from_code(family)),
+                intern(_clean_field(parts[20])),
+                intern(_clean_field(parts[22])),
+                intern(reference),
+                intern(ref_id),
+            ]
+        )
+
+    df = pd.DataFrame(rows, columns=list(SUBSTRATE_COLUMNS))
+    log(
+        f"✓ Parsed {len(df)} substrate cleavage records for "
+        f"{df['substrate_acc'].nunique()} substrates ({n_skipped} rows skipped)"
+    )
+    return df
+
+
+def get_catalytic_type_from_code(code):
+    """Module-level wrapper around ``MeropsAnalyzer.get_catalytic_type``."""
+    return MeropsAnalyzer.get_catalytic_type(None, code)
+
+
+def load_substrate_cleavages(log=print, allow_download=True):
+    """
+    Return the substrate cleavage table as a DataFrame. Order of preference:
+    cached v3 section → local raw export → download. Returns ``None`` when
+    nothing is available. When parsed from a raw file or download, the result
+    is written back into the app-data cache (other sections preserved).
+    """
+    raw_path = find_merops_source_file()
+    for path, label in merops_cache_candidates():
+        if not os.path.exists(path):
+            continue
+        # A newer raw export beats a stale cache (same rule as the scoring data).
+        if raw_path and os.path.getmtime(raw_path) > os.path.getmtime(path):
+            continue
+        cache = read_merops_cache(path)
+        if cache and cache.get("substrate"):
+            df = deserialize_substrate_table(cache["substrate"])
+            if len(df):
+                log(f"✓ Loaded {len(df)} MEROPS substrate cleavages ({label} cache)")
+                return df
+
+    text = None
+    if raw_path:
+        log(f"Parsing substrate cleavages from {raw_path}")
+        with open(raw_path, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    elif allow_download:
+        log("Downloading MEROPS substrate data …")
+        text = MeropsAnalyzer(use_local_data=False).download_merops_substrate_data(
+            save_to_file=False
+        )
+    if not text:
+        return None
+
+    df = parse_merops_substrate_cleavages(text, log=log)
+    if len(df):
+        try:
+            write_merops_cache(substrate_data=df)
+        except Exception as e:
+            log(f"⚠ Could not write substrate cache: {e}")
+    return df
 
 
 class _LogStream:
@@ -385,8 +640,10 @@ class MeropsAnalyzer:
         S01 → Serine (S)
         M10 → Metallo (M)
         T01 → Threonine (T)
+        G01 → Glutamic (G)
         XM12 → Metallo (M)   (leading 'X' stripped, like 'CLE_')
-        G*, N*, P*, U*, etc. → Unknown
+        N*, P* (mixed), U* (unknown), bare X* → Mixed/Unknown
+        anything else / empty → Unknown
         """
         if not family_code or family_code == "Unknown":
             return "Unknown"
@@ -400,7 +657,14 @@ class MeropsAnalyzer:
         # homologue codes (e.g. 'XM12', 'XS26', 'XT01') carry the true
         # catalytic-type letter after the 'X', so 'XM12' should read as
         # Metallo rather than falling through to Unknown.
-        if len(family_code) > 1 and family_code[0].upper() == "X":
+        # A bare 'X' (e.g. 'X', 'X01') has no letter after it and is an
+        # unassigned-type record, which falls into Mixed/Unknown below.
+        if (
+            len(family_code) > 1
+            and family_code[0].upper() == "X"
+            and family_code[1].upper() in CATALYTIC_TYPE_BY_LETTER
+            and family_code[1].upper() != "X"
+        ):
             family_code = family_code[1:]
 
         if not family_code:
@@ -408,15 +672,7 @@ class MeropsAnalyzer:
 
         first_char = family_code[0].upper()
 
-        recognized_types = {
-            "A": "Aspartic (A)",
-            "C": "Cysteine (C)",
-            "S": "Serine (S)",
-            "M": "Metallo (M)",
-            "T": "Threonine (T)",
-        }
-
-        return recognized_types.get(first_char, "Unknown")
+        return CATALYTIC_TYPE_BY_LETTER.get(first_char, "Unknown")
 
     def get_catalytic_type_color_scheme(self) -> Dict[str, str]:
         """
@@ -429,6 +685,8 @@ class MeropsAnalyzer:
             "Serine (S)": "#E74C3C",
             "Metallo (M)": "#3498DB",
             "Threonine (T)": "#E91E63",
+            "Glutamic (G)": "#F39C12",
+            "Mixed/Unknown": "#7F8C8D",
             "Unknown": "#95A5A6",
         }
 
@@ -2935,6 +3193,8 @@ def merops_cache_status():
         "n_proteases": 0,
         "has_family": False,
         "has_protease": False,
+        "has_substrate": False,
+        "n_substrate_sites": 0,
         "scoring_systems": [],
     }
 
@@ -2945,6 +3205,8 @@ def merops_cache_status():
         cached = read_merops_cache(path) or {}
         family = cached.get("family") or {}
         protease = cached.get("protease") or {}
+        substrate = cached.get("substrate") or {}
+        n_sites = len(substrate.get("rows", [])) if isinstance(substrate, dict) else 0
 
         # The legacy standalone protease pickle still counts as coverage for
         # the Samorodnitsky system.
@@ -2969,6 +3231,8 @@ def merops_cache_status():
             "n_proteases": len(protease),
             "has_family": bool(family),
             "has_protease": bool(protease),
+            "has_substrate": n_sites > 0,
+            "n_substrate_sites": n_sites,
             "scoring_systems": scoring_systems,
         }
 
@@ -3004,14 +3268,24 @@ def _download_and_cache_impl():
             "specificity information."
         )
 
+    substrate_df = parse_merops_substrate_cleavages(
+        cleavage_text, aa_3to1=analyzer.aa_3to1
+    )
+
     pkl_path = write_merops_cache(
-        family_data=specificity_data, protease_data=protease_data
+        family_data=specificity_data,
+        protease_data=protease_data,
+        substrate_data=substrate_df,
     )
 
     print(f"✓ Saved parsed MEROPS data to {pkl_path}")
     print(f"✓ {len(specificity_data)} protease families with specificity data")
     print(f"✓ {len(protease_data)} specific proteases with specificity data")
-    print("✓ This single file serves both the meroPy and Samorodnitsky scoring systems")
+    print(
+        f"✓ {len(substrate_df)} substrate cleavage sites for "
+        f"{substrate_df['substrate_acc'].nunique()} substrates (Target Protein tab)"
+    )
+    print("✓ This single file serves both scoring systems and the Target Protein tab")
 
     return pkl_path, len(specificity_data), len(protease_data)
 
@@ -3181,7 +3455,7 @@ def _run_analysis_impl(
 
     print("=" * 80)
     print("MEROPS Proteomics Analysis Pipeline")
-    print("Catalytic Types: A, C, S, M, T (others classified as Unknown)")
+    print("Catalytic Types: A, C, G, M, S, T (N/P/U/X grouped as Mixed/Unknown)")
     print("=" * 80)
     print(f"\nInput file: {input_file}")
     print(f"Output directory: {output_dir}")
@@ -3420,6 +3694,10 @@ def _run_analysis_impl(
     print("  📄 protease_family_summary.csv - Families grouped by type")
     print("  📄 analysis_report.txt - Hierarchical report")
     print()
+
+    # Returned so callers (e.g. the GUI's Target Protein tab) can reuse the
+    # annotated per-cleavage table without re-reading cleavage_analysis.csv.
+    return df_final
 
 
 if __name__ == "__main__":
