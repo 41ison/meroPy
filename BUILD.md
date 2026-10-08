@@ -8,6 +8,10 @@ We provide a Tkinter GUI (`meropy_gui.py`) packaged with PyInstaller into a sing
 <img src="https://github.com/41ison/meroPy/blob/main/figures/Screenshot_meropyGUI.png", width="700">
 </p>
 
+<p align="center">
+<img src="https://github.com/41ison/meroPy/blob/main/figures/Screenshot_meropyGUI_02.png", width="700">
+</p>
+
 ---
 
 ## Steps to build and use the meroPy app after downloading/cloning the repo
