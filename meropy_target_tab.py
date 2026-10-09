@@ -92,21 +92,45 @@ class TargetProteinTab(ttk.Frame):
         sel.grid(row=1, column=0, sticky="ew", **pad)
         sel.columnconfigure(1, weight=1)
 
-        ttk.Label(sel, text="Protein:").grid(row=0, column=0, sticky="w", padx=4)
+        # Row 0: user data (first step for User data / Overlay modes), kept at
+        # the top with an accent style so it is the first thing users see.
+        style = ttk.Style(self)
+        style.configure("Accent.TButton", font=("TkDefaultFont", 10, "bold"))
+        self.user_data_label = ttk.Label(sel, text="1. User data file:")
+        self.user_data_label.grid(row=0, column=0, sticky="w", padx=4, pady=(2, 6))
+        self.user_file_var = tk.StringVar(value="(none loaded)")
+        ttk.Label(sel, textvariable=self.user_file_var).grid(
+            row=0, column=1, sticky="w", padx=4, pady=(2, 6)
+        )
+        self.load_user_button = ttk.Button(
+            sel,
+            text="Load user data…",
+            command=self._on_load_user_data,
+            style="Accent.TButton",
+        )
+        self.load_user_button.grid(
+            row=0, column=2, columnspan=2, sticky="ew", padx=2, pady=(2, 6)
+        )
+        self.user_info_var = tk.StringVar(value="")
+        ttk.Label(sel, textvariable=self.user_info_var).grid(
+            row=0, column=4, sticky="w", padx=4, pady=(2, 6)
+        )
+
+        ttk.Label(sel, text="2. Protein:").grid(row=1, column=0, sticky="w", padx=4)
         self.query_var = tk.StringVar()
         self.query_combo = ttk.Combobox(sel, textvariable=self.query_var)
-        self.query_combo.grid(row=0, column=1, sticky="ew", padx=4)
+        self.query_combo.grid(row=1, column=1, sticky="ew", padx=4)
         self.query_combo.bind("<KeyRelease>", self._on_query_keyrelease)
         self.query_combo.bind("<Return>", lambda e: self._on_map())
         self.query_combo.bind("<<ComboboxSelected>>", lambda e: self._on_map())
         self.map_button = ttk.Button(sel, text="Map", command=self._on_map)
-        self.map_button.grid(row=0, column=2, padx=2)
+        self.map_button.grid(row=1, column=2, padx=2)
         self.uniprot_button = ttk.Button(
             sel, text="Search UniProt…", command=self._on_search_uniprot
         )
-        self.uniprot_button.grid(row=0, column=3, padx=2)
+        self.uniprot_button.grid(row=1, column=3, padx=2)
 
-        ttk.Label(sel, text="Organism:").grid(row=1, column=0, sticky="w", padx=4)
+        ttk.Label(sel, text="Organism:").grid(row=2, column=0, sticky="w", padx=4)
         self.organism_var = tk.StringVar(value="Homo sapiens")
         self.organism_combo = ttk.Combobox(
             sel,
@@ -114,38 +138,24 @@ class TargetProteinTab(ttk.Frame):
             values=["All", "Homo sapiens"],
             width=30,
         )
-        self.organism_combo.grid(row=1, column=1, sticky="w", padx=4)
+        self.organism_combo.grid(row=2, column=1, sticky="w", padx=4)
         self.organism_combo.bind(
             "<<ComboboxSelected>>", lambda e: self._rebuild_suggestions()
         )
         self.organism_combo.bind("<Return>", lambda e: self._rebuild_suggestions())
 
         ttk.Label(sel, text="Sequence FASTA (optional, offline):").grid(
-            row=2, column=0, sticky="w", padx=4
+            row=3, column=0, sticky="w", padx=4
         )
         self.fasta_var = tk.StringVar()
         ttk.Entry(sel, textvariable=self.fasta_var, state="readonly").grid(
-            row=2, column=1, sticky="ew", padx=4
+            row=3, column=1, sticky="ew", padx=4
         )
         ttk.Button(sel, text="Browse…", command=self._browse_fasta).grid(
-            row=2, column=2, padx=2
+            row=3, column=2, padx=2
         )
         ttk.Button(sel, text="Clear", command=self._clear_fasta).grid(
-            row=2, column=3, padx=2
-        )
-
-        ttk.Label(sel, text="User data file:").grid(row=3, column=0, sticky="w", padx=4)
-        self.user_file_var = tk.StringVar(value="(uses the Analysis tab input file)")
-        ttk.Label(sel, textvariable=self.user_file_var).grid(
-            row=3, column=1, sticky="w", padx=4
-        )
-        self.load_user_button = ttk.Button(
-            sel, text="Load user data", command=self._on_load_user_data
-        )
-        self.load_user_button.grid(row=3, column=2, padx=2)
-        self.user_info_var = tk.StringVar(value="")
-        ttk.Label(sel, textvariable=self.user_info_var).grid(
-            row=3, column=3, sticky="w", padx=4
+            row=3, column=3, padx=2
         )
 
         # --- Row 2: filters ---------------------------------------------
@@ -313,6 +323,13 @@ class TargetProteinTab(ttk.Frame):
         self.uniprot_button.configure(state="normal" if ref else "disabled")
         self.sample_group_combo.configure(
             state="readonly" if self._needs_user() else "disabled"
+        )
+        # The user-data row is the first step in User/Overlay modes and
+        # optional in reference mode; say so in the label.
+        self.user_data_label.configure(
+            text="1. User data file:"
+            if self._needs_user()
+            else "User data file (not needed in this mode):"
         )
         if self._needs_merops() and self.substrate_df is None and not self.busy:
             self._load_substrates_async()
@@ -528,7 +545,11 @@ class TargetProteinTab(ttk.Frame):
             self._status("MEROPS table still loading; try again in a moment.")
             return
         if self._needs_user() and self.user_cleavage_df is None:
-            messagebox.showinfo("meroPy", "Load user data first (button above).")
+            messagebox.showinfo(
+                "meroPy",
+                "No user data loaded yet. Click the 'Load user data…' button at "
+                "the top of the 'Target protein' section first.",
+            )
             return
         key, label = self._resolve_query()
         if not key:
