@@ -33,6 +33,74 @@ MODE_OVERLAY = "overlay"
 MAX_SUGGESTIONS = 40
 
 
+class ColorButton(tk.Label):
+    """
+    A button drawn as a coloured label. ttk/tk buttons ignore ``bg`` on
+    macOS (Aqua), so this is the portable way to get a solid red button.
+    Supports ``configure(state="normal"|"disabled")`` like a real button.
+    """
+
+    def __init__(self, master, text, command, bg="#C0392B", fg="white", **kw):
+        super().__init__(
+            master,
+            text=text,
+            bg=bg,
+            fg=fg,
+            font=("TkDefaultFont", 11, "bold"),
+            padx=12,
+            pady=4,
+            relief="raised",
+            bd=2,
+            cursor="hand2",
+            **kw,
+        )
+        self._bg = bg
+        self._fg = fg
+        self._command = command
+        self._enabled = True
+        self.bind("<Button-1>", self._press)
+        self.bind("<ButtonRelease-1>", self._release)
+        self.bind(
+            "<Enter>",
+            lambda e: self._enabled and self.config(bg=self._shade(self._bg, 0.85)),
+        )
+        self.bind("<Leave>", lambda e: self._enabled and self.config(bg=self._bg))
+
+    @staticmethod
+    def _shade(color, factor):
+        r, g, b = (int(color[i : i + 2], 16) for i in (1, 3, 5))
+        return "#%02x%02x%02x" % tuple(
+            max(0, min(255, int(c * factor))) for c in (r, g, b)
+        )
+
+    def _press(self, _event):
+        if self._enabled:
+            self.config(relief="sunken")
+
+    def _release(self, event):
+        if not self._enabled:
+            return
+        self.config(relief="raised")
+        inside = (
+            0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height()
+        )
+        if inside and self._command:
+            self._command()
+
+    def configure(self, cnf=None, **kw):
+        state = kw.pop("state", None)
+        if state is not None:
+            self._enabled = state != "disabled"
+            kw.update(
+                bg=self._bg if self._enabled else "#BDC3C7",
+                fg=self._fg if self._enabled else "#7F8C8D",
+                cursor="hand2" if self._enabled else "arrow",
+            )
+        return super().configure(cnf, **kw)
+
+    config = configure
+
+
 class TargetProteinTab(ttk.Frame):
     def __init__(self, master, app):
         super().__init__(master)
@@ -82,6 +150,10 @@ class TargetProteinTab(ttk.Frame):
                 value=value,
                 command=self._on_mode_change,
             ).pack(side="left", padx=6)
+        self.reset_button = ttk.Button(
+            mode_frame, text="Reset tab", command=self._on_reset
+        )
+        self.reset_button.pack(side="right", padx=6)
         self.merops_info_var = tk.StringVar(value="MEROPS substrate table: not loaded")
         ttk.Label(mode_frame, textvariable=self.merops_info_var).pack(
             side="right", padx=6
@@ -93,20 +165,15 @@ class TargetProteinTab(ttk.Frame):
         sel.columnconfigure(1, weight=1)
 
         # Row 0: user data (first step for User data / Overlay modes), kept at
-        # the top with an accent style so it is the first thing users see.
-        style = ttk.Style(self)
-        style.configure("Accent.TButton", font=("TkDefaultFont", 10, "bold"))
+        # the top as a solid red button so it is the first thing users see.
         self.user_data_label = ttk.Label(sel, text="1. User data file:")
         self.user_data_label.grid(row=0, column=0, sticky="w", padx=4, pady=(2, 6))
         self.user_file_var = tk.StringVar(value="(none loaded)")
         ttk.Label(sel, textvariable=self.user_file_var).grid(
             row=0, column=1, sticky="w", padx=4, pady=(2, 6)
         )
-        self.load_user_button = ttk.Button(
-            sel,
-            text="Load user data…",
-            command=self._on_load_user_data,
-            style="Accent.TButton",
+        self.load_user_button = ColorButton(
+            sel, text="Load user data…", command=self._on_load_user_data
         )
         self.load_user_button.grid(
             row=0, column=2, columnspan=2, sticky="ew", padx=2, pady=(2, 6)
@@ -316,6 +383,42 @@ class TargetProteinTab(ttk.Frame):
 
     def _needs_user(self):
         return self._mode() in (MODE_USER, MODE_OVERLAY)
+
+    def _on_reset(self):
+        """Clear the selection, map, filters, user data and FASTA. The MEROPS
+        substrate table (expensive to load) and analysis results are kept."""
+        if self.busy:
+            return
+        self.current_record = None
+        self.current_merops = []
+        self.current_user = []
+        self.artists = []
+        self.annotation = None
+
+        self.query_var.set("")
+        self.organism_var.set("Homo sapiens")
+        self._clear_fasta()
+        self.user_cleavage_df = None
+        self.user_proteins = {}
+        self.user_input_path = None
+        self.user_file_var.set("(none loaded)")
+        self.user_info_var.set("")
+
+        for var in list(self.ct_vars.values()) + list(self.cl_vars.values()):
+            var.set(True)
+        self.sample_group_combo.configure(values=["All"])
+        self.sample_group_var.set("All")
+        self.tolerance_var.set(0)
+
+        self.ax.clear()
+        self.ax.set_axis_off()
+        self.canvas.draw_idle()
+        self.tree.delete(*self.tree.get_children())
+        self.tree_sites = {}
+
+        self.mode_var.set(MODE_REFERENCE)
+        self._on_mode_change()
+        self._status("Tab reset.")
 
     def _on_mode_change(self):
         ref = self._mode() == MODE_REFERENCE
