@@ -160,7 +160,7 @@ class TargetProteinTab(ttk.Frame):
         )
 
         # --- Row 1: protein selection -----------------------------------
-        sel = ttk.LabelFrame(self, text="Target protein")
+        sel = ttk.LabelFrame(self, text="Target substrate")
         sel.grid(row=1, column=0, sticky="ew", **pad)
         sel.columnconfigure(1, weight=1)
 

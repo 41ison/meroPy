@@ -117,15 +117,13 @@ class MeropyGUI(tk.Tk):
 
         self._set_app_icon()
 
-        # Tabs: the original analysis form lives unchanged in the first tab;
-        # the Target Protein map is the second.
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True)
         self.analysis_tab = ttk.Frame(self.notebook)
         self.notebook.add(self.analysis_tab, text="Analysis")
         self._build_widgets()
         self.target_tab = TargetProteinTab(self.notebook, app=self)
-        self.notebook.add(self.target_tab, text="Target Protein")
+        self.notebook.add(self.target_tab, text="Target Substrate")
 
         self.status_var = tk.StringVar(value="Ready.")
         ttk.Label(self, textvariable=self.status_var, anchor="w").pack(
