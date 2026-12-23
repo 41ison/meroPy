@@ -13,6 +13,7 @@ output_PXD073758/
 ref/
 summary_statistics/
 output_testGUI/
+meropy-java
 
 # Files to ignore
 meroPy_pseudocode.md
